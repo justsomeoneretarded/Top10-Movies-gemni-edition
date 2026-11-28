@@ -247,3 +247,21 @@ def test_opening_matches_the_exit_and_entry_energy_of_complete_clips():
     clips,_=select_opening({0:[a],1:[c],2:[b]},lambda x:dict(x),lambda x:True)
     assert [clip["source"] for clip in clips]==["a","b","c"]
     assert sorted(clip["duration"] for clip in clips)==[5,5,5]
+
+
+def test_failed_promoted_source_falls_back_without_crossing_movie_identity():
+    from movie_pipeline import source_pool
+    helper=getattr(source_pool,"fallback_pool_inputs",None)
+    if helper is None:
+        from movie_pipeline.production_quality import fallback_pool_inputs as helper
+    original=Path("movie-12-1080p.mp4")
+    promoted=Path("movie-12-2160p-extra.mp4")
+    other=Path("movie-99-2160p.mp4")
+    pools=[[promoted,original],[other]]
+    trailers=[promoted,other]
+    lookup={str(original):[{"start":10,"end":20}],str(promoted):[{"start":40,"end":50}],
+            str(other):[{"start":60,"end":70}]}
+    shots=[lookup[str(promoted)],lookup[str(other)]]
+    assert helper(pools,trailers,shots,lookup,[original,other],{str(promoted)},affected_films={0})
+    assert trailers==[original,other]
+    assert pools==[[original],[other]] and shots[0]==lookup[str(original)]

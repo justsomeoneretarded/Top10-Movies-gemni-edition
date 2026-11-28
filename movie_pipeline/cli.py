@@ -785,6 +785,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     from .editorial_quality import genre_for_film
     selector.peak_genres = {str(source):genre_for_film(film,genre)
                             for film,pool in zip(films,pools) for source in pool}
+    selector.people = {str(source):film.get("cast",[]) for film,pool in zip(films,pools) for source in pool}
     for index, film in enumerate(films):
         trailer = trailers[index]
         try:
