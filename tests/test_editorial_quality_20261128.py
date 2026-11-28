@@ -265,3 +265,15 @@ def test_failed_promoted_source_falls_back_without_crossing_movie_identity():
     assert helper(pools,trailers,shots,lookup,[original,other],{str(promoted)},affected_films={0})
     assert trailers==[original,other]
     assert pools==[[original],[other]] and shots[0]==lookup[str(original)]
+
+
+def test_episode_wording_changes_preserve_existing_expressive_delivery():
+    writer=Mock(model="test",cache_dir=None)
+    writer.ask.return_value={"edits":[{"id":0,"paragraphs":["Number 1: Border Shift.",
+                                        "Seven engineers try to cross the closed border."]}]}
+    original=[{"kind":"film","film":0,"paragraphs":["Number 1: Border Shift.",
+                                                  "Two engineers cross the border."],
+               "delivery":["hype","dramatic"]}]
+    result=edit_episode(writer,"One thriller","",original,
+                        [{"title":"Border Shift","overview":"Seven engineers cross a closed border."}])
+    assert result[0]["delivery"]==["hype","dramatic"]

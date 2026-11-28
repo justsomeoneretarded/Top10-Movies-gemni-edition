@@ -159,10 +159,18 @@ def edit_episode(writer, title, brief, sections, films):
                         return sections
                 values = thought_paragraphs(values)
             result[i]["paragraphs"] = values
-            # Delivery labels must refer to the actual rewritten thoughts.
-            result[i]["delivery"] = ["normal"] * len(values)
-            if section.get("kind") in {"intro", "film"} and values:
-                result[i]["delivery"][0] = "hype"
+            # Retain established delivery where the thought still corresponds to the draft.
+            # Rewriting prose must not flatten every expressive paragraph to "normal".
+            previous=section.get("paragraphs",[])
+            labels=section.get("delivery",[])
+            delivery=[]
+            for position,text in enumerate(values):
+                match=next((j for j,old in enumerate(previous) if old.strip()==text),None)
+                if match is None and len(values)==len(previous):
+                    match=position
+                label=labels[match] if match is not None and match<len(labels) else "normal"
+                delivery.append(label if label in {"hype","normal","dramatic","calm"} else "normal")
+            result[i]["delivery"]=delivery
         writer._episode_edit_succeeded = True
         writer._episode_edit_receipt={"policy_version":1,"status":"adopted" if seen else "retained_no_edits",
                                       "changed_sections":sorted(seen)}
