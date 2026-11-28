@@ -221,11 +221,13 @@ def select_opening(options, enrich, usable, *, maximum=22.0):
         rest = [c for c in selected if c is not first]
         def cost(order):
             sequence = [first, *order]
-            return sum(abs(energy(a)-energy(b)) for a, b in zip(sequence, sequence[1:]))
+            return sum(.6*abs(float(a.get("exit_energy",energy(a)))-float(b.get("entry_energy",energy(b))))
+                       +.25*min(1,abs(float(a.get("exit_motion",a.get("motion",0)))-float(b.get("entry_motion",b.get("motion",0))))/60)
+                       +.15*abs(energy(a)-energy(b)) for a,b in zip(sequence,sequence[1:]))
         selected = [first, *min(permutations(rest), key=cost)]
         for clip in selected[1:]:
-            clip["transition_in"] = {"kind": "motivated_cut", "audio_blend_seconds": .16,
-                                      "basis": "compatible semantic intensity; whole scene retained"}
+            clip["transition_in"] = {"kind": "motivated_cut", "sound_policy":"short_edge_fades_and_music_ducking",
+                                      "basis": "compatible exit/entry intensity and movement; whole scene retained"}
     return selected, {"attempted_windows": attempts, "distinct_titles": len(selected),
                        "preferred_titles": 3, "minimum_when_usable": 2,
                        "limited_footage": len(selected) < 2,

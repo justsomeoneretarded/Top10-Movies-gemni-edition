@@ -48,6 +48,18 @@ def group_safe_crop(candidate, width, height, fallback):
         candidate._safe_crop_faces=(cache_key,boxes)
     if candidate.face is not None:
         boxes = [candidate.face,*boxes]
+    distinct=[]
+    for box in boxes:
+        x,y,w,h=box
+        duplicate=False
+        for ax,ay,aw,ah in distinct:
+            intersection=max(0,min(x+w,ax+aw)-max(x,ax))*max(0,min(y+h,ay+ah)-max(y,ay))
+            if intersection/max(1,w*h+aw*ah-intersection)>.5:
+                duplicate=True
+                break
+        if not duplicate:
+            distinct.append(box)
+    boxes=distinct
     largest = max((w*h for x,y,w,h in boxes),default=0)
     boxes = [(x,y,w,h) for x,y,w,h in boxes if w*h >= largest*.18 and h >= image.height*.08]
     if len(boxes) < 2:

@@ -225,3 +225,25 @@ def test_group_crop_keeps_two_faces_and_memoizes_detection(monkeypatch):
 def test_promotional_credit_lines_are_not_mistaken_for_story_images(text):
     from movie_pipeline.shots import text_card_kind
     assert text_card_kind(text)=="promo"
+
+
+def test_same_detected_face_is_not_treated_as_two_people(monkeypatch):
+    from movie_pipeline.thumbnail_checks import group_safe_crop
+    from movie_pipeline.thumbnail_studio import Candidate
+    import movie_pipeline.thumbnail_studio as studio
+    candidate=Candidate(Image.new("RGB",(600,400),"#24314e"),0,"publicity-fallback")
+    candidate.face=(100,100,100,100)
+    monkeypatch.setattr(studio,"detect_faces",lambda image:[(102,100,100,100)])
+    fallback=Mock(return_value=Image.new("RGB",(1280,720),"blue"))
+    result=group_safe_crop(candidate,1280,720,fallback)
+    fallback.assert_called_once()
+    assert result.getpixel((20,20))==(0,0,255)
+
+
+def test_opening_matches_the_exit_and_entry_energy_of_complete_clips():
+    a={**row("a",0,5,intensity=.95),"entry_energy":.9,"exit_energy":.3}
+    b={**row("b",0,5,intensity=.8),"entry_energy":.3,"exit_energy":.8}
+    c={**row("c",0,5,intensity=.7),"entry_energy":.8,"exit_energy":.6}
+    clips,_=select_opening({0:[a],1:[c],2:[b]},lambda x:dict(x),lambda x:True)
+    assert [clip["source"] for clip in clips]==["a","b","c"]
+    assert sorted(clip["duration"] for clip in clips)==[5,5,5]
