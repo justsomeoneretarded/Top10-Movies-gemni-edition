@@ -28,10 +28,12 @@ STORY_KEYS = ("overview", "premise", "plot", "plot_summary", "synopsis", "storyl
 
 def source_evidence(facts):
     """Separate source story from partial people lists and model-authored planning notes."""
+    from .plot_context import plot_material
+    story = plot_material(facts)
     return {
         "title": facts.get("title", ""),
         "year": facts.get("year"),
-        "source_story": {k: deepcopy(facts[k]) for k in STORY_KEYS if facts.get(k)},
+        "source_story": {k: deepcopy(story[k]) for k in STORY_KEYS if story.get(k)},
         "partial_character_names": deepcopy(facts.get("characters", [])),
         "editorial_guidance": {k: deepcopy(facts[k]) for k in
                               ("episode_plan", "available_scenes", "requested_creative_context")
@@ -45,6 +47,13 @@ def thought_paragraphs(paragraphs):
     for paragraph in paragraphs:
         text = str(paragraph).strip()
         sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9“\"'])", text)
+        joined=[]
+        for sentence in sentences:
+            if joined and re.search(r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|[A-Z])\.$",joined[-1]):
+                joined[-1]+=" "+sentence
+            else:
+                joined.append(sentence)
+        sentences=joined
         # Do not fragment a short review or a rank announcement into tiny voice calls.
         if len(text.split()) < 70 or len(sentences) < 3:
             result.append(text)
@@ -68,7 +77,29 @@ def thought_paragraphs(paragraphs):
 def edit_episode(writer, title, brief, sections, films):
     """Use the existing episode edit call for a bounded evidence-backed revision."""
     from .core import key, save_json
-    evidence = [source_evidence(film) for film in films]
+    writer._episode_edit_succeeded = False
+    writer._episode_edit_receipt={"policy_version":1,"status":"retained_unavailable_or_invalid","changed_sections":[]}
+    evidence = []
+    # Keep the whole-list edit inside a bounded context, preserving premise excerpts first.
+    per_title = max(1200,min(4000,18000//max(1,len(films))))
+    for film in films:
+        packet=source_evidence(film)
+        remaining=per_title
+        excerpts={}
+        for name,value in packet["source_story"].items():
+            if remaining<=0:
+                break
+            if not isinstance(value,str):
+                import json
+                value=json.dumps(value,ensure_ascii=False)
+            text=value[:remaining]
+            if len(value)>remaining:
+                text=text.rsplit(" ",1)[0]
+            excerpts[name]=text
+            remaining-=len(text)
+        packet["source_story"]=excerpts
+        packet["source_excerpt_limit"]=per_title
+        evidence.append(packet)
     payload = [{"id": i, "kind": s.get("kind"), "film": s.get("film"),
                 "paragraphs": s.get("paragraphs", [])} for i, s in enumerate(sections)]
     digest = key("episode-grounded-v1", writer.model, title, brief, payload, evidence)
@@ -132,6 +163,9 @@ def edit_episode(writer, title, brief, sections, films):
             result[i]["delivery"] = ["normal"] * len(values)
             if section.get("kind") in {"intro", "film"} and values:
                 result[i]["delivery"][0] = "hype"
+        writer._episode_edit_succeeded = True
+        writer._episode_edit_receipt={"policy_version":1,"status":"adopted" if seen else "retained_no_edits",
+                                      "changed_sections":sorted(seen)}
         if cache:
             save_json(cache, data)
         return result
@@ -222,6 +256,7 @@ def write_editorial_report(output, work, films, script, timeline, *, speed=1.0):
     save_json(output/"editorial-quality-report.json", {
         "schema_version":1, "basis":"rendered timeline; no subjective playback claim",
         "opening_distinct_titles":len(titles), "opening_titles":titles,
+        "episode_edit":script.get("package",{}).get("episode_edit_receipt",{"status":"not_reported"}),
         "opening":opening, "review_previews":previews,
         "native_review_inserts":sum(row.get("type")=="trailer-audio" for row in timeline),
         "advisories":(["Fewer than two titles in the opening; inspect available usable footage."]

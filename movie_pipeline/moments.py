@@ -51,6 +51,7 @@ def complete_window(candidate: dict, cues: list[dict], extent: tuple[float,float
         return None
     return {**candidate,"start":max(low,start),"duration":end-max(low,start),
             "muted":False,"native_verified":True,
+            "dialogue_boundaries_verified":bool(relevant),
             "cues":[dict(c) for c in relevant]}
 
 def _scores(selector,source,query,count):
@@ -354,6 +355,10 @@ def plan_episode(selector,pools,shot_lookup,films,sections,speech,dialogue,recog
             if id(row) in tried:  # a hook candidate already tried is not tried again
                 continue
             tried.add(id(row))
+            # A routine conversation cannot become the hook merely because all strong scenes were used in the opening.
+            strong_available = any(c.get("semantic_strength",0) > .015 for c in options.get(index,[]))
+            if not chosen and strong_available and row.get("semantic_strength",0) <= .015:
+                continue
             candidate={**row,"film_index":index}
             if getattr(selector,"visual_freshness",lambda *_:1)(Path(candidate["source"]),candidate["start"],candidate["duration"]) < .8:
                 continue

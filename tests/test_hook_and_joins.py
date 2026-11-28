@@ -44,7 +44,7 @@ def test_planner_opens_each_review_on_the_intense_scene(monkeypatch, tmp_path):
 
         def identity_relevance(self, path, query):
             if "most intense moment" in query:
-                return np.array([.1, .9, .1, .1, .1])
+                return np.array([.1, .9, .8, .1, .1])
             if "People visibly" in query or "static quiet" in query:
                 return np.zeros(5)
             return np.array([.9, .1, .5, .5, .5])  # plot relevance prefers the calm first shot
@@ -62,7 +62,8 @@ def test_planner_opens_each_review_on_the_intense_scene(monkeypatch, tmp_path):
     plan = moments.plan_episode(Selector(), [[source]], lookup, [{"title": "Example", "overview": "x"}],
                                 [{"kind": "film", "film": 0, "paragraphs": ["Number one.", "Body."]}],
                                 {(0, 0): Path("a.wav"), (0, 1): Path("b.wav")}, {}, None, tmp_path)
-    assert plan["previews"][0]["start"] == 10
+    assert plan["opening"][0]["start"] == 10
+    assert plan["previews"][0]["start"] == 20  # the next strong scene, without repeating the opening
 
 
 def test_cold_open_uses_cached_gemini_verdict_for_close_eligible_clips(monkeypatch, tmp_path):

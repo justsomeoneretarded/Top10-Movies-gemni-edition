@@ -169,3 +169,53 @@ def test_episode_can_repair_a_review_that_combined_the_announcement_and_body():
     sections=[{"kind":"film","film":0,"paragraphs":["Number 1: Border Shift. Two engineers cross a border."]}]
     result=edit_episode(writer,"One film","",sections,[{"title":"Border Shift","overview":"Seven engineers cross a closed border."}])
     assert result[0]["paragraphs"]==writer.ask.return_value["edits"][0]["paragraphs"]
+
+
+def test_peak_preview_is_not_displaced_by_a_fresh_but_idle_shot():
+    from movie_pipeline.previews import choose_preview
+    class Selector:
+        def card_kind(self,*args): return None
+        def relevance(self,path,text):
+            if "quiet static" in text: return np.array([.1,.8])
+            if "People fighting" in text: return np.array([.8,.1])
+            return np.array([.2,.8])
+        def freshness(self,path,start,seconds): return 0 if start<20 else 1
+        visual_freshness=freshness
+        def unused_windows(self,path,start,end): return [(start,end)]
+    source=Path("action.mp4")
+    shots=[{"start":10,"end":18,"motion":10},{"start":40,"end":48,"motion":40}]
+    clip=choose_preview(Selector(),[source],{str(source):shots},"An action heist",3.5,True,{str(source):[]},genre="action")
+    assert clip["start"]==pytest.approx(10.08)
+    assert clip["start"]+clip["duration"]<=18
+
+
+def test_known_promotional_cards_never_return_as_exhausted_source_footage():
+    from movie_pipeline.previews import choose_preview
+    from movie_pipeline.core import PipelineError
+    selector=Mock()
+    selector.card_kind.return_value="promo"
+    selector.relevance.return_value=np.zeros(1)
+    source=Path("promo-only.mp4")
+    with pytest.raises(PipelineError,match="only detected promotional"):
+        choose_preview(selector,[source],{str(source):[{"start":0,"end":10,"motion":0}]},
+                       "One film",4,False)
+
+
+def test_group_crop_keeps_two_faces_and_memoizes_detection(monkeypatch):
+    from movie_pipeline.thumbnail_checks import group_safe_crop
+    from movie_pipeline.thumbnail_studio import Candidate
+    import movie_pipeline.thumbnail_studio as studio
+    image=Image.new("RGB",(600,900),"#15253a")
+    draw=ImageDraw.Draw(image)
+    draw.rectangle((100,50,200,150),fill="red")
+    draw.rectangle((100,750,200,850),fill="blue")
+    candidate=Candidate(image,0,"publicity-fallback")
+    candidate.face=(100,50,100,100)
+    detect=Mock(return_value=[(100,50,100,100),(100,750,100,100)])
+    monkeypatch.setattr(studio,"detect_faces",detect)
+    for _ in range(2):
+        crop=group_safe_crop(candidate,1280,720,lambda:pytest.fail("must protect both faces"))
+        assert crop.size==(1280,720)
+        assert crop.getpixel((520,80))[0]>200
+        assert crop.getpixel((520,640))[2]>200
+    assert detect.call_count==1
