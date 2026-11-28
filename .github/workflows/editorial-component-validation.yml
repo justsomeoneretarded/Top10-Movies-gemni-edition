@@ -1,0 +1,27 @@
+name: Editorial component validation
+on:
+  push:
+    branches: ['validation/editorial-components-20261128']
+permissions:
+  contents: read
+jobs:
+  editorial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m compileall -q movie_pipeline scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: bash scripts/install_system_packages.sh ffmpeg fonts-dejavu-core
+      - run: python -m pip install -e '.[test]'
+      - name: Targeted editorial and integration regressions
+        run: |
+          timeout 600 pytest -q -rfE --tb=short --maxfail=40 \
+            tests/test_editorial_quality_20261128.py tests/test_previews.py \
+            tests/test_production.py tests/test_movie_ranks_upgrade.py \
+            tests/test_plot_first_script.py tests/test_source_pool.py \
+            tests/test_thumbnail_studio.py tests/test_thumbnails.py \
+            tests/test_still_thumbnails.py tests/test_sound_design.py

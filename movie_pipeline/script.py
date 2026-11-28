@@ -1132,6 +1132,7 @@ class Writer:
         package["thumbnail_concepts"] = self.thumbnail_concepts(title, brief, films, sections)
         package["narration_boundary_version"] = 2
         package["script_policy_version"] = SCRIPT_POLICY_VERSION
+        package["episode_edit_receipt"] = getattr(self,"_episode_edit_receipt",{"status":"not_run"})
         package["depth_review"] = depth_receipt
         if plan:
             package["episode_plan"] = plan

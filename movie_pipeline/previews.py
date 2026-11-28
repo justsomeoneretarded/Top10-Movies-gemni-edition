@@ -96,7 +96,7 @@ def _reserve(selector, source, start: float, seconds: float, kind: str):
 
 def _card(selector, source: Path, index: int) -> bool:
     try:
-        return selector.card_kind(source,index) is not None
+        return selector.card_kind(source,index) in {"title","promo","rating","text"}
     except (AttributeError,RuntimeError,TypeError,ValueError):
         return False
 
@@ -183,7 +183,8 @@ def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogu
                 result = {"source":str(source),"start":candidate_start,"duration":seconds,"muted":muted}
                 if still:
                     result["still"] = True
-                candidates.append((tier,full_window and not still, score, -source_index, -candidate_start,result))
+                peak_tier = int(peak_scores[index]-quiet_scores[index] > .015)
+                candidates.append((peak_tier,tier,full_window and not still, score, -source_index, -candidate_start,result))
     if not candidates:
         if all(shot_lookup.get(str(source)) and all(_card(selector,Path(source),i) for i in range(len(shot_lookup[str(source)]))) for source in sources):
             raise PipelineError("The available footage contains only detected promotional/title cards; no clean scene can be selected.")
@@ -207,7 +208,7 @@ def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogu
                 pass
             result["still"]=True
         return 0.0,result
-    tier,full,score,_source,_start,result = max(candidates,key=lambda value:value[:5])
+    _peak,tier,full,score,_source,_start,result = max(candidates,key=lambda value:value[:6])
     return score + (.5 if full else 0) + tier*4, result
 
 
