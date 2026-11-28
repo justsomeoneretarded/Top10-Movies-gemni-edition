@@ -261,7 +261,7 @@ def read_image(url: str, cache: Path):
     if not public_url(url):
         _count("download_nonpublic")
         return None
-    target = cache / (hashlib.sha256(url.encode()).hexdigest()[:24] + ".jpg")
+    target = cache / (hashlib.sha256(("photo-v2:"+url).encode()).hexdigest()[:24] + ".jpg")
     if target.exists():
         try:
             with Image.open(target) as cached:
@@ -309,7 +309,11 @@ def read_image(url: str, cache: Path):
                 if not _valid_image(original):
                     failure = "image_dimensions"
                     return None
-                image = original.convert("RGB")
+                from .thumbnail_checks import normalize_photo
+                image = normalize_photo(original)
+                if image is None:
+                    failure = "transparent_artwork"
+                    return None
             image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
             image.save(target, quality=94)
             failure = "accepted"

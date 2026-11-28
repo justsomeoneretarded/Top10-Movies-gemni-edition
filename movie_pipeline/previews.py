@@ -96,21 +96,26 @@ def _reserve(selector, source, start: float, seconds: float, kind: str):
 
 def _card(selector, source: Path, index: int) -> bool:
     try:
-        return selector.card_kind(source,index) in {"title","promo"}
+        return selector.card_kind(source,index) is not None
     except (AttributeError,RuntimeError,TypeError,ValueError):
         return False
 
 
-def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogue, *, hold_short=False):
+def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogue, *, hold_short=False, genre=""):
     if not sources:
         raise PipelineError("No footage source is available for a preview.")
     query = (("A gripping action highlight: a fight, chase, stunt or explosion. " if action else
               "A striking cinematic character or environment that establishes the mood. ") + text)
+    from .intensity import intensity_query
+    peak_query = intensity_query(genre or ("action" if action else ""))
     candidates = []
     for source_index, value in enumerate(sources):
         source = Path(value)
         shots = shot_lookup.get(str(source), [])
+        peak_query = intensity_query(genre or getattr(selector,"peak_genres",{}).get(str(source),"action" if action else ""))
         scores = _relevance(selector, source, query, len(shots))
+        peak_scores = _relevance(selector, source, peak_query, len(shots))
+        quiet_scores = _relevance(selector, source, "A quiet static shot of someone standing, routine conversation or an empty room.", len(shots))
         valid = []
         blocked = [(_number(shot.get("start")),_number(shot.get("end"))) for i,shot in enumerate(shots)
                    if isinstance(shot,dict) and _card(selector,source,i)]
@@ -155,11 +160,11 @@ def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogu
                     for beginning, stop in speech or [])
                 muted = muted or still
                 motion = max(0.0, min(60.0, _number(shot.get("motion")))) / 60
-                score = scores[index] * 1.25
+                score = scores[index] * .6 + peak_scores[index] * 3.5 - quiet_scores[index] * 2
                 # Scare/impact beats (sudden sound jumps with motion) make the best reveals and cold opens.
                 weight = getattr(selector, "peak_weight", 0.6)
                 score += _number(shot.get("peak")) * (weight if isinstance(weight, (int, float)) else 0.6)
-                score += motion * .8 if action else -.18 * motion
+                score += motion * .18 if action else 0
                 score += min(available, 8.0) * .025
                 score += .16 if not muted else 0
                 freshness = _freshness(selector,source,candidate_start,seconds)
@@ -203,14 +208,14 @@ def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogu
 
 
 def choose_preview(selector, sources: list[Path], shot_lookup: dict[str, list], text: str,
-                   seconds: float, action: bool, dialogue: dict[str, list] | None = None) -> dict:
+                   seconds: float, action: bool, dialogue: dict[str, list] | None = None, *, genre: str = "") -> dict:
     """Choose one uninterrupted source interval before a movie's narration.
 
     Known speech-free intervals can retain trailer sound. Recognized speech,
     malformed transcripts and untranscribed extra trailers are muted; the final
     music bed fills those intervals without beginning halfway through dialogue.
     """
-    result = _best_preview(selector,sources,shot_lookup,text,_seconds(seconds),action,dialogue,hold_short=True)[1]
+    result = _best_preview(selector,sources,shot_lookup,text,_seconds(seconds),action,dialogue,hold_short=True,genre=genre)[1]
     _reserve(selector,result["source"],result["start"],1/FPS if result.get("still") else result["duration"],"review-preview")
     return result
 
@@ -284,7 +289,7 @@ def cold_open_plan(selector, pools: list[list[Path]], shot_lookup: dict[str, lis
     Frame-based division keeps the returned duration exactly on the export grid.
     """
     total = _seconds(seconds)
-    count = min(2, sum(bool(pool) for pool in pools)) if total >= 3 else 1
+    count = min(3 if total >= 9 else 2, sum(bool(pool) for pool in pools)) if total >= 3 else 1
     if not any(pools):
         raise PipelineError("No footage is available for the opening preview.")
     frames = round(total * FPS)

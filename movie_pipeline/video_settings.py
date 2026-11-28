@@ -142,6 +142,12 @@ def discovery_size(primary: Path, ceiling: int) -> tuple[int, int]:
     A 360p incumbent must permit a verified 720p or 1080p upgrade. Already-good
     primaries need no SD extras, while 4K discovery still admits useful HD clips.
     """
+    try:
+        stills = bool(json.loads(Path(primary).with_suffix(".json").read_text()).get("stills_fallback"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        stills = False
+    if stills:
+        return SIZES[min(720, ceiling)]
     details = source_detail(primary)
     if details is None:
         try:

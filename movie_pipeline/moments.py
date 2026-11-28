@@ -11,6 +11,7 @@ from pathlib import Path
 import os
 
 import numpy as np
+from .editorial_quality import select_opening, peak_rank
 from .core import ffmpeg, key, save_json, probe
 from . import gemini, gemini_editing
 from . import intensity as peak
@@ -71,8 +72,8 @@ def candidates(selector,pool,shot_lookup,film):
         mapped=gemini_editing.verify_scenes(visual_advice,shots,lambda j,source=source:card(source,j) is not None)
         from .editorial_policy import title_genres
         genres=title_genres(film)
-        genre=("action" if "action" in genres else "adventure" if "adventure" in genres
-               else genres[0] if genres else os.getenv("VIDEO_GENRE",""))
+        from .editorial_quality import genre_for_film
+        genre=genre_for_film(film,os.getenv("VIDEO_GENRE",""))
         meaningful=_scores(selector,source,"A complete cinematic moment: a confrontation, physical comedy, chase, fight, crash, danger, fire or an emotional exchange.",len(shots))
         energetic=_scores(selector,source,"People visibly fighting, running from danger, shooting, a vehicle crash or an explosion.",len(shots))
         quiet=_scores(selector,source,"A static quiet view, an empty room or a person standing still.",len(shots))
@@ -90,7 +91,7 @@ def candidates(selector,pool,shot_lookup,film):
                 features=np.asarray(features)
         for i,shot in enumerate(shots):
             start=float(shot["start"])
-            for last in range(i,min(i+3,len(shots))):
+            for last in range(i,min(i+6,len(shots))):
                 indices=list(range(i,last+1))
                 if any(getattr(selector,"card_kind",lambda *_:None)(source,j) is not None for j in indices):
                     break
@@ -98,7 +99,9 @@ def candidates(selector,pool,shot_lookup,film):
                     gap=float(shots[last]["start"])-float(shots[last-1]["end"])
                     # Joined shots must be genuinely adjacent with consistent
                     # visual context, not a jump to a new trailer location.
-                    if gap>.55 or features is None or float(np.dot(features[last-1],features[last]))<.78:
+                    same_event = all(float(intense[j]-quiet[j]) > .015 for j in (last-1,last))
+                    similarity = float(np.dot(features[last-1],features[last])) if features is not None else -1
+                    if gap>.55 or similarity < (.55 if same_event else .78):
                         break
                 end=float(shots[last]["end"])
                 length=end-start
@@ -131,6 +134,7 @@ def candidates(selector,pool,shot_lookup,film):
                                "intensity":hook,
                                "opening_fit":gemini_editing.opening_fit(scene,genre),
                                "scene_energy":(scene["energy"] if scene and scene.get("verified") else None),
+                               "semantic_strength":float(np.mean(intense[indices]-quiet[indices])),
                                "score":score+adjustment,"action_strength":strength,
                                "motion":float(np.mean([shots[j].get("motion",0) for j in indices])),
                                "film_index":None,"scene_index":i,"scene_end":end,
@@ -167,7 +171,7 @@ def candidates(selector,pool,shot_lookup,film):
             result.append({"source":str(source),"start":start,"duration":end-start,
                            "intensity":hook,"opening_fit":max(
                                (gemini_editing.opening_fit(scene,g) for g in genres),default=gemini_editing.opening_fit(scene,genre)),
-                           "scene_energy":scene.get("energy"),"score":score+adjustment,
+                           "scene_energy":scene.get("energy"),"semantic_strength":float(np.mean(intense[indices]-quiet[indices])),"score":score+adjustment,
                            "action_strength":strength,
                            "motion":float(np.mean([shots[j].get("motion",0) for j in indices])),
                            "film_index":None,"scene_index":indices[0],"scene_end":end,
@@ -242,7 +246,7 @@ def hook_order(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     (a fight, battle, chase, scare or furious argument), short enough to hit hard; the other
     scenes keep their usual order (meaning, relevance, Gemini's interest)."""
     hooks=sorted((r for r in rows if r["duration"]<=HOOK_MAX_SECONDS),
-                 key=lambda c:-(c.get("intensity",.5)+.1*c["score"]+.5*c.get("opening_fit",0)))[:HOOK_TRIES]
+                 key=lambda c:-peak_rank(c))[:HOOK_TRIES]
     rest=sorted(rows,key=lambda c:-(c["score"]+c.get("opening_fit",0)))
     return hooks,rest
 
@@ -321,35 +325,13 @@ def plan_episode(selector,pools,shot_lookup,films,sections,speech,dialogue,recog
             analyse_source(source)
     options={i:candidates(selector,pool,shot_lookup,films[i]) for i,pool in enumerate(pools)}
     used=[]
-    opening=[]
-    # Extend the opening only when actual semantic action evidence exists.
-    # Each review keeps its own top hook; the cold open uses the next-best intense moments.
-    kept={i:hook_order(rows)[0][:1] for i,rows in options.items()}
-    energetic=sorted([{**clip,"film_index":i} for i,rows in options.items() for clip in rows
-                      if not any(h["source"]==clip["source"] and _overlap(h,clip) for h in kept[i])
-                      and ((clip["action_strength"]>.025 and clip["motion"]>4) or clip.get("intensity",0)>=.72)],
-                     key=lambda c: -_cold_open_score(c))
-    for candidate in energetic:
-        if len(opening)>=2 or sum(c["duration"] for c in opening)>=12:
-            break
-        if any(c["film_index"]==candidate["film_index"] for c in opening):
-            continue
-        try:
-            clip=_enrich(candidate,dialogue,recognizer,work)
-        except (OSError,ValueError,RuntimeError):
-            clip=None
-        if clip and _usable(selector,clip,shot_lookup) and sum(c["duration"] for c in opening)+clip["duration"]<=18:
-            opening.append(clip);used.append(clip);_reserve(selector,clip)
-    opening_reordered = _prefer_second_opening(opening, work)
-    if opening_reordered:
-        opening.reverse()
-    if not opening:
-        all_clips=[{**clip,"film_index":i} for i,rows in options.items() for clip in rows]
-        if all_clips:
-            best=max(all_clips,key=lambda c:c["score"])
-            # Quiet lists get a brief silent picture, not chopped movie dialogue.
-            clip={**best,"duration":min(3.2,best["duration"]),"muted":True,"cues":[]}
-            opening=[clip];used.append(clip);_reserve(selector,clip)
+    opening, opening_report = select_opening(
+        options, lambda candidate: _enrich(candidate,dialogue,recognizer,work),
+        lambda clip: _usable(selector,clip,shot_lookup))
+    for clip in opening:
+        used.append(clip)
+        _reserve(selector,clip)
+    opening_reordered = False
     previews,inserts={},{}
     for section_index,section in enumerate(sections):
         if section.get("kind")!="film":
@@ -359,7 +341,7 @@ def plan_episode(selector,pools,shot_lookup,films,sections,speech,dialogue,recog
         # only after complete review paragraphs, never between a name and its scene.
         body_positions=list(range(1 if section.get("rank_intro_version") else 0, len(section["paragraphs"])))
         paragraph_seconds=[duration(speech[(section_index,p)]) for p in body_positions]
-        wanted=min(5,1+int(sum(paragraph_seconds)//30),len(paragraph_seconds)+1)
+        wanted=min(5, 1+(max(1,math.ceil(sum(paragraph_seconds)/25)) if sum(paragraph_seconds)>=18 else 0), len(paragraph_seconds)+1)
         chosen=[]
         examined=0
         # The first clip chosen opens the review: prefer the genre's signature moment
@@ -397,6 +379,8 @@ def plan_episode(selector,pools,shot_lookup,films,sections,speech,dialogue,recog
                 inserts[section_index]={body_positions[int(p)]:clip for p,clip in zip(positions,remaining)}
     return {"opening":opening,"previews":previews,"inserts":inserts,
             "report":{"opening_seconds":sum(c["duration"] for c in opening),
+                      "opening_selection":opening_report,
+                      "opening_titles":[films[c["film_index"]]["title"] for c in opening],
                       "opening_reordered_by_gemini":opening_reordered,
                       "visual_hint_sources":len({c["source"] for c in used if c.get("visual_analysis")}),
                       "visual_hint_timing_authority":"local_shots_and_complete_transcript",

@@ -546,11 +546,14 @@ def face_light(canvas: Image.Image, center: tuple[float, float], radius: float, 
 
 
 def face_crop(candidate: Candidate, width: int = WIDTH, height: int = HEIGHT, *, face_height: float = 0.40,
-              face_x: float = 0.62, face_y: float = 0.40, light: bool = True) -> Image.Image:
+              face_x: float = 0.62, face_y: float = 0.40, light: bool = True, protect_group: bool = False) -> Image.Image:
     """Crop so the face fills about ``face_height`` of the frame at the chosen position.
 
     Enlargement is capped (1.6x) so faces never turn soft; the face gets a gentle light.
     """
+    if protect_group:
+        from .thumbnail_checks import group_safe_crop
+        return group_safe_crop(candidate,width,height,lambda:face_crop(candidate,width,height,face_height=face_height,face_x=face_x,face_y=face_y,light=light))
     image = candidate.image.convert("RGB")
     if candidate.face is None:
         scale = max(width / image.width, height / image.height)
@@ -572,7 +575,7 @@ def face_crop(candidate: Candidate, width: int = WIDTH, height: int = HEIGHT, *,
     return crop
 
 
-def panels(candidates: list[Candidate], divider=(255, 255, 255)) -> Image.Image:
+def panels(candidates: list[Candidate], divider=(255, 255, 255), *, protect_group=False) -> Image.Image:
     """Two to four slanted panels separated by thin white diagonal lines."""
     count = len(candidates)
     canvas = Image.new("RGB", (WIDTH, HEIGHT), (10, 10, 12))
@@ -581,7 +584,7 @@ def panels(candidates: list[Candidate], divider=(255, 255, 255)) -> Image.Image:
     for index, candidate in enumerate(candidates):
         left, right = edges[index], edges[index + 1]
         panel_width = right - left + slant * 2
-        piece = face_crop(candidate, panel_width, HEIGHT, face_height=0.42, face_x=0.5, face_y=0.40)
+        piece = face_crop(candidate, panel_width, HEIGHT, face_height=0.42, face_x=0.5, face_y=0.40, protect_group=protect_group)
         mask = Image.new("L", (WIDTH, HEIGHT), 0)
         top_left = left + (slant if index else -slant)
         top_right = right + (slant if index < count - 1 else slant * 2)
@@ -887,20 +890,27 @@ def _candidate_readability(candidate: Candidate) -> float:
     return max(-2, min(12, candidate.score)) / 3 + face + contrast + sharpness * .45
 
 
+def _same_source(a, b):
+    aurl,burl=a.notes.get("url"),b.notes.get("url")
+    return bool(aurl and burl and aurl == burl) or _same_picture(a.image,b.image)
+
+
 def _composition_score(image: Image.Image, chosen: list[Candidate], used: list[Candidate],
                        previous: list[Image.Image], *, retention: float = 1.0) -> tuple[float, dict]:
+    from .thumbnail_checks import blank_patch_fraction
+    blank = blank_patch_fraction(image)
     contrast = phone_check(image)
     detail = min(frame_sharpness(image) / 300, 1.0)
-    repeated = sum(any(_same_picture(c.image, old.image) for old in used) for c in chosen)
+    repeated = sum(any(_same_source(c, old) for old in used) for c in chosen)
     duplicates = sum(_same_picture(image, old) for old in previous)
     film_use = sum(sum(c.film == old.film for old in used) for c in chosen) / max(1, len(chosen))
     source_quality = sum(_candidate_readability(c) for c in chosen) / max(1, len(chosen))
     value = (source_quality + min(contrast / 50, 1.5) + detail * .6 + retention
-             - repeated * 3.2 - duplicates * 5.0 - film_use * .35
+             - repeated * 6.0 - duplicates * 8.0 - film_use * .35 - blank * 35
              - max(0, .92 - retention) * 6)
     return value, {"phone_contrast": round(contrast, 2), "detail": round(detail, 3),
                    "face_retention": round(retention, 3), "reused_source_images": repeated,
-                   "near_duplicate_designs": duplicates, "local_selection_score": round(value, 3)}
+                   "near_duplicate_designs": duplicates, "blank_patch_fraction":round(blank,3), "local_selection_score": round(value, 3)}
 
 
 def _alternative_design(pool: list[Candidate], used: list[Candidate],
@@ -916,7 +926,7 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
     metric_failures = 0
     for candidate in pool:
         try:
-            repeats = sum(_same_picture(candidate.image, old.image) for old in used)
+            repeats = sum(_same_source(candidate, old) for old in used)
             film_use = sum(candidate.film == old.film for old in used)
             rank_values[id(candidate)] = _candidate_readability(candidate) - repeats * 3.2 - film_use * .35
         except (OSError, ValueError, RuntimeError, cv2.error):
@@ -925,7 +935,8 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
     # Source metrics are evaluated once per design, not again in each pair's sort.
     def rank(candidate):
         return rank_values[id(candidate)]
-    leads = sorted(pool, key=rank, reverse=True)[:4]
+    fresh = [c for c in pool if not any(_same_source(c,old) for old in used)]
+    leads = sorted(fresh or pool, key=rank, reverse=True)[:4]
     best = None
     attempts = 0
     failures = 0
@@ -940,11 +951,11 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
                 attempts += 1
                 try:
                     if len(chosen) > 1:
-                        canvas = panels(chosen, profile["divider"])
+                        canvas = panels(chosen, profile["divider"],protect_group=True)
                         panel_width = round(WIDTH / len(chosen)) + 180
                         retention = min(_crop_retention(c, .42, .5, panel_width, HEIGHT) for c in chosen)
                     else:
-                        canvas = face_crop(lead, face_height=face_height, face_x=face_x)
+                        canvas = face_crop(lead, face_height=face_height, face_x=face_x,protect_group=True)
                         retention = _crop_retention(lead, face_height, face_x)
                     canvas = finish(canvas, grade)
                     score, metrics = _composition_score(canvas, chosen, used, previous, retention=retention)
@@ -957,7 +968,7 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
     if best is None:
         # Preserve delivery when optional composition assessment is unavailable.
         lead = leads[0]
-        canvas = finish(face_crop(lead, face_height=.43, face_x=.5), grade)
+        canvas = finish(face_crop(lead, face_height=.43, face_x=.5,protect_group=True), grade)
         return canvas, [lead], {"status": "fallback", "attempts": attempts,
                                "failed_variants": failures, "metric_failures": metric_failures,
                                "reason": "optional_local_assessment_unavailable"}

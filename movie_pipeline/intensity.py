@@ -26,7 +26,7 @@ GENRE_PEAKS = {
     "romance": ("A passionate kiss, two lovers pulling each other close, an intimate moment in bed or "
                 "against a wall, a heated look between a couple about to kiss."),
     "comedy": "A big chaotic physical comedy moment: people falling, crashing or panicking.",
-    "science fiction": "A huge space battle, alien attack, laser fire or explosion.",
+    "science fiction": "A spacecraft landing or taking off, a huge alien reveal, a space battle, a portal opening or a strange world of enormous scale.",
     "fantasy": "A massive battle with creatures, magic blasts or a dragon attacking.",
     "animation": "A huge chaotic action moment: a chase, a fall, a battle or an explosion.",
     "mystery": "A shocking discovery, a sudden attack or a tense confrontation.",
@@ -37,10 +37,14 @@ GENRE_PEAKS = {
 QUIET_PEAKS = {"romance"}
 
 
+def normalize_genre(genre: str = "") -> str:
+    value = str(genre or "").strip().lower().replace("_", " ")
+    return {"scifi": "science fiction", "sci-fi": "science fiction", "sci fi": "science fiction"}.get(value, value)
+
+
 def intensity_query(genre: str = "") -> str:
-    genre = (genre or "").strip().lower()
-    peak = GENRE_PEAKS.get(genre, "")
-    return peak if genre in QUIET_PEAKS else (GENERIC + " " + peak).strip()
+    genre = normalize_genre(genre)
+    return GENRE_PEAKS.get(genre, GENERIC)
 
 
 def envelope(source: Path | str) -> np.ndarray | None:
@@ -97,11 +101,11 @@ def ranks(values) -> np.ndarray:
 def score(picture: float, sound: float, motion: float, gemini_energy: float | None = None,
           genre: str = "") -> float:
     """Combined 0..1 intensity. Gemini's watched energy, when verified, counts most."""
-    if (genre or "").strip().lower() in QUIET_PEAKS:
+    if normalize_genre(genre) in QUIET_PEAKS | {"drama"}:
         local = 0.8 * picture + 0.1 * sound + 0.1 * motion
         gemini_energy = None  # Gemini's energy rates action; a kiss scores low on it
     else:
-        local = 0.42 * picture + 0.36 * sound + 0.22 * motion
+        local = 0.68 * picture + 0.12 * sound + 0.20 * motion
     if gemini_energy is None:
         return round(local, 4)
-    return round(0.55 * float(gemini_energy) + 0.45 * local, 4)
+    return round(0.20 * float(gemini_energy) + 0.80 * local, 4)

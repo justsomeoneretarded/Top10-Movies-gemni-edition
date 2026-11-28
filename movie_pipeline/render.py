@@ -310,11 +310,11 @@ def trailer_video(source: Path, start: float, seconds: float, output: Path, *,
         inputs += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         audio_index = 1
         label_index = 2
-    gain_db = clip_gain_db(source, start, actual) if has_audio and audio is None else None
+    gain_db = clip_gain_db(audio if audio is not None else source, 0 if audio is not None else start, actual) if has_audio else None
     level = (f"volume={gain_db:.2f}dB,alimiter=limit=0.79:attack=3:release=80:level=0"
-             if gain_db is not None else "loudnorm=I=-18:TP=-2:LRA=7")
-    fin = min(0.35, actual*0.15) if fade_in is None else max(0.02, min(fade_in, actual*0.3))
-    fout = min(0.6, actual*0.2) if fade_out is None else max(0.02, min(fade_out, actual*0.4))
+             if gain_db is not None else "volume=0dB,alimiter=limit=0.79:attack=3:release=80:level=0")
+    fin = min(0.10, actual*0.10) if fade_in is None else max(0.02, min(fade_in, actual*0.3))
+    fout = min(0.18, actual*0.10) if fade_out is None else max(0.02, min(fade_out, actual*0.4))
     hold = "trim=end_frame=1,setpts=PTS-STARTPTS," if still else ""
     motion = _hold_motion(frames, 0, width, height, still_motion)+"," if still and still_motion else ""
     graph = (
@@ -349,13 +349,18 @@ def clip_gain_db(source: Path, start: float, seconds: float) -> float | None:
         measured = float(json.loads(match[-1])["input_i"]) if match and not result.returncode else float("nan")
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
         return None
-    if not math.isfinite(measured) or measured < -50:
+    if not math.isfinite(measured) or measured < -45:
         return None
-    return round(max(-12.0, min(12.0, CLIP_LOUDNESS - measured)), 2)
+    try:
+        peak = float(json.loads(match[-1])["input_tp"])
+    except (ValueError, KeyError, IndexError):
+        peak = float("nan")
+    headroom = -2.0 - peak if math.isfinite(peak) else 0.0
+    return round(max(-18.0, min(6.0, headroom, CLIP_LOUDNESS - measured)), 2)
 
 
 def _level(gain_db: float | None) -> str:
-    return f"volume={gain_db:.2f}dB" if gain_db is not None else "loudnorm=I=-18:TP=-2:LRA=7"
+    return f"volume={gain_db:.2f}dB" if gain_db is not None else "volume=0dB"
 
 
 def fade_out_part(part: Path, seconds: float = 0.6) -> None:
@@ -389,17 +394,29 @@ def _reveal_filter(width: int, height: int, style: str = "zoom_in") -> str:
 
 
 def l_cut(part: Path, source: Path, source_end: float, *, tail: float = 1.8, gain: float = 0.4,
-          gain_db: float | None = None):
+          gain_db: float | None = None, source_min: float | None = None,
+          source_max: float | None = None):
     """Carry a scene's own sound on under the start of ``part`` and let it settle away.
 
     The sound continues at the scene's exact level (``gain_db``, the gain the scene itself got),
     so there is no step at the cut; it then glides down to ``gain`` by the time the narrator is
     talking (about half a second in) and fades out by ``tail``. Video is copied; only the audio is remixed.
     """
+    # Missing verified handles mean edge fades, never new or cut-off dialogue.
+    if source_min is None or source_max is None:
+        return False
+    try:
+        low, high = float(source_min), float(source_max)
+        if not all(math.isfinite(v) for v in (low, high)) or not 0 <= low < high:
+            return False
+    except (TypeError, ValueError):
+        return False
     streams = probe(part).get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), {})
     length = float(video.get("duration") or duration(part))
-    tail = min(tail, length * 0.5, max(0.0, duration(source) - source_end))
+    tail = min(tail, length * 0.5, max(0.0, min(high, duration(source)) - source_end))
+    if source_end < low or source_end > high:
+        return False
     if tail < 0.3 or not any(s.get("codec_type") == "audio" for s in probe(source).get("streams", [])):
         return False
     settle = min(0.55, tail * 0.4)
@@ -418,18 +435,30 @@ def l_cut(part: Path, source: Path, source_end: float, *, tail: float = 1.8, gai
 
 
 def j_cut(part: Path, source: Path, source_start: float, *, lead: float = 0.6, gain: float = 0.55,
-          gain_db: float | None = None):
+          gain_db: float | None = None, source_min: float | None = None,
+          source_max: float | None = None):
     """Let the next trailer clip's own sound rise under the last ``lead`` seconds of ``part``.
 
     The audio is taken from just before ``source_start``, so it continues seamlessly into
     the clip that follows. Video is copied; only the audio is remixed.
     """
+    # Missing verified handles mean edge fades, never new or cut-off dialogue.
+    if source_min is None or source_max is None:
+        return False
+    try:
+        low, high = float(source_min), float(source_max)
+        if not all(math.isfinite(v) for v in (low, high)) or not 0 <= low < high:
+            return False
+    except (TypeError, ValueError):
+        return False
     streams = probe(part).get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), {})
     # The clip's video length rules: the rebuilt audio is padded or trimmed to exactly match it,
     # so the final assembly never sees an audio/video length mismatch.
     length = float(video.get("duration") or duration(part))
-    lead = min(lead, max(0.0, source_start), length * 0.4)
+    lead = min(lead, max(0.0, source_start-low), length * 0.4)
+    if source_start < low or source_start > high:
+        return False
     if lead < 0.2 or not any(s.get("codec_type") == "audio" for s in probe(source).get("streams", [])):
         return False
     temp = part.with_name(part.stem + ".jcut" + part.suffix)

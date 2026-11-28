@@ -521,10 +521,18 @@ class ShotSelector:
                 score = max(scores[index][0],scores[index][1])-scores[index][2] if scores is not None else -1
                 if self.cards[str(path)][index] or plain or score > -.035:
                     candidates.append((score+(.04 if plain else 0),index))
-            for _score,index in sorted(candidates,reverse=True)[:12]:
-                texts[index] = frame_text(images[index])
+            ranked = [i for _,i in sorted(candidates,reverse=True)[:8]]
+            # Bright promotional overlays can escape the plain/dark-card heuristic.
+            sampled = [round(i*(len(images)-1)/3) for i in range(4)] if images else []
+            for index in list(dict.fromkeys(ranked+sampled))[:12]:
+                texts[index] = frame_text(images[index].crop((0, 0, images[index].width, round(images[index].height*.80))))
+                kind = text_card_kind(texts[index])
                 if matches_title_card(texts[index],title):
                     self.cards[str(path)][index] = "title"
+                elif kind in {"promo", "rating"}:
+                    self.cards[str(path)][index] = kind
+                elif kind == "text":
+                    self.cards[str(path)][index] = "promo"
         self.card_texts[str(path)] = texts
         for index, shot in enumerate(shots):
             if shot.get("text_card") and self.cards[str(path)][index] != "title":

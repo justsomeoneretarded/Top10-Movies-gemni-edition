@@ -182,7 +182,7 @@ def test_j_cut_mixes_trailer_sound_under_the_end_of_a_part(tmp_path):
     source = tmp_path/'trailer.mp4'
     ffmpeg('-f', 'lavfi', '-i', 'color=c=red:size=320x180:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
            '-t', 6, '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', source)
-    assert j_cut(part, source, 3.0, lead=0.6)
+    assert j_cut(part, source, 3.0, lead=0.6, source_min=2.4, source_max=4.0)
     from movie_pipeline.render import validate_audio_video_duration
     validate_audio_video_duration(part, metadata=probe(part))     # lengths now match exactly
     raw = tmp_path/'a.raw'

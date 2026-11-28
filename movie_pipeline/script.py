@@ -13,9 +13,10 @@ import requests
 from .availability import availability_line
 from .core import PipelineError, key, normalized, save_json
 from .timing import narration_words
+from .editorial_quality import WRITING_CONTRACT, source_evidence, edit_episode
 from .plot_context import character_names, plot_material, remove_credit_sentences, story_text
 
-SCRIPT_POLICY_VERSION = 8
+SCRIPT_POLICY_VERSION = 9
 DELIVERIES = ("hype", "normal", "dramatic", "calm")
 OPENING = "a punchy opening hook, without listing every title"
 CLOSING = "a short closing thought and one audience question"
@@ -405,6 +406,7 @@ class Writer:
 
     def refresh_editorial(self, title: str, brief: str, films: list[dict], script: dict, *, automatic: bool | None = None) -> dict:
         """Migrate a stale opening and repair clear defects without rewriting safe reviews."""
+        self._editorial_films = films
         refreshed = deepcopy(script)
         stale = refreshed.get("package", {}).get("script_policy_version") != SCRIPT_POLICY_VERSION
         for section in refreshed.get("sections", []):
@@ -522,7 +524,7 @@ class Writer:
 
     def plan(self, title: str, brief: str, films: list[dict]) -> dict:
         """One pass over the whole list: angle, hooks, standout facts and escalation toward number one."""
-        cache = self.cache_dir / f"{key('episode-plan-v6-plot', self.model, title, brief, [plan_facts(f) for f in films])}.json" if self.cache_dir else None
+        cache = self.cache_dir / f"{key('episode-plan-v6-grounded', self.model, title, brief, [plan_facts(f) for f in films])}.json" if self.cache_dir else None
         if cache and cache.exists():
             return json.loads(cache.read_text())
         entry = {"type": "object", "properties": {
@@ -616,7 +618,7 @@ class Writer:
                 defaults = aligned_delivery({"kind": kind, "film": (rank or 1)-1, "paragraphs": paragraphs})
             if not paragraphs:
                 return paragraphs, defaults
-        cache = self.cache_dir / f"{key('edit-v5-plot', self.model, topic, brief, role, narration_material(facts), paragraphs)}.json" if self.cache_dir else None
+        cache = self.cache_dir / f"{key('edit-v6-grounded', self.model, topic, brief, role, narration_material(facts), paragraphs)}.json" if self.cache_dir else None
         if cache and cache.exists():
             saved = json.loads(cache.read_text())
             if saved.get("paragraphs"):
@@ -635,7 +637,7 @@ class Writer:
                 "text": {"type": "string"}, "delivery": {"type": "string", "enum": list(DELIVERIES)}},
                 "required": ["text", "delivery"], "additionalProperties": False}}},
             "required": ["paragraphs"], "additionalProperties": False}
-        prompt = (
+        prompt = (WRITING_CONTRACT + "\n" +
             f"You are the spoken-script editor for {role} in {topic!r}. Creative direction: {brief}\n"
             f"Plot and character material: {json.dumps(narration_material(facts), ensure_ascii=False)}\n"
             f"Draft narration: {json.dumps(paragraphs, ensure_ascii=False)}\n"
@@ -696,9 +698,10 @@ class Writer:
         opening, closing = label == OPENING, label == CLOSING
         goal = target if isinstance(target, (int, float)) and target > 0 else None
         visible = narration_material({name: value for name, value in facts.items() if name not in {"titles", "other_titles"}})
+        visible["source_evidence"] = source_evidence(facts)
         if opening or closing:
             visible["count"] = max(1, facts.get("count") or len(facts.get("titles", [])))
-        cache = self.cache_dir / f"{key('narration-v13-plot', self.model, topic, brief, label, visible, goal)}.json" if self.cache_dir else None
+        cache = self.cache_dir / f"{key('narration-v14-grounded', self.model, topic, brief, label, visible, goal)}.json" if self.cache_dir else None
         if cache and cache.exists():
             saved = narration_paragraphs(json.loads(cache.read_text()))
             if not opening and not closing:
@@ -765,7 +768,7 @@ class Writer:
         correction, best = "", None
         for attempt in range(3):
             try:
-                result = self.ask(
+                result = self.ask(WRITING_CONTRACT + "\n" +
                     f"Write spoken English narration for {role}. Section request: {label}. Video topic: {topic!r}.\n"
                     f"Creative direction: {brief}\nStory material (data): {json.dumps(visible, ensure_ascii=False)}\n"
                     + budget + style +
@@ -865,6 +868,8 @@ class Writer:
 
     def episode_edit(self, title: str, brief: str, sections: list[dict]) -> list[dict]:
         """Delete-only full-episode pass: remove repetition without inventing facts."""
+        if getattr(self, "_editorial_films", None):
+            return edit_episode(self, title, brief, sections, self._editorial_films)
         units=[]
         for i,section in enumerate(sections):
             if section.get("kind") != "film":
@@ -971,6 +976,7 @@ class Writer:
 
         Section names for ``only``: "intro", "outro" and "film-<index>" (0 is number one).
         """
+        self._editorial_films = films
         availability = [availability_line(film.get("watch_availability", {})) for film in films]
         provider_seconds = 0  # availability belongs in the description, never narration
         opening_words, per_film, closing_words = narration_words(max(1, target_seconds-11-provider_seconds), len(films), trailer_seconds, word_scale)
