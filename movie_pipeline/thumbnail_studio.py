@@ -935,8 +935,10 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
     # Source metrics are evaluated once per design, not again in each pair's sort.
     def rank(candidate):
         return rank_values[id(candidate)]
-    fresh = [c for c in pool if not any(_same_source(c,old) for old in used)]
-    leads = sorted(fresh or pool, key=rank, reverse=True)[:4]
+    from .thumbnail_checks import blank_patch_fraction
+    clean_pool = [c for c in pool if blank_patch_fraction(c.image) < .08] or pool
+    fresh = [c for c in clean_pool if not any(_same_source(c,old) for old in used)]
+    leads = sorted(fresh or clean_pool, key=rank, reverse=True)[:4]
     best = None
     attempts = 0
     failures = 0

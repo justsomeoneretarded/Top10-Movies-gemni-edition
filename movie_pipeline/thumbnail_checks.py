@@ -26,7 +26,8 @@ def blank_patch_fraction(image):
     for x,y,w,h,area in stats[1:]:
         fraction = float(area)/near_white.size
         fill = area/max(1,w*h)
-        if fraction >= .04 and fill > .93 and w > 20 and h > 12:
+        touches_edge = x <= 1 or y <= 1 or x+w >= near_white.shape[1]-1 or y+h >= near_white.shape[0]-1
+        if touches_edge and fraction >= .04 and fill > .93 and w > 20 and h > 12:
             largest = max(largest,fraction)
     return largest
 
@@ -35,10 +36,16 @@ def group_safe_crop(candidate, width, height, fallback):
     """Protect substantial faces; use a soft photographic surround when a wide crop cannot fit."""
     from .thumbnail_studio import detect_faces
     image = candidate.image.convert("RGB")
-    try:
-        boxes = detect_faces(np.asarray(image))
-    except (ValueError, RuntimeError, cv2.error):
-        boxes = []
+    cache_key=(id(candidate.image),candidate.face)
+    cached=getattr(candidate,"_safe_crop_faces",None)
+    if cached is not None and cached[0]==cache_key:
+        boxes=cached[1]
+    else:
+        try:
+            boxes = detect_faces(np.asarray(image))
+        except (ValueError, RuntimeError, cv2.error):
+            boxes = []
+        candidate._safe_crop_faces=(cache_key,boxes)
     if candidate.face is not None:
         boxes = [candidate.face,*boxes]
     largest = max((w*h for x,y,w,h in boxes),default=0)

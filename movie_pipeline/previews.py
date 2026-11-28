@@ -119,7 +119,7 @@ def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogu
         valid = []
         blocked = [(_number(shot.get("start")),_number(shot.get("end"))) for i,shot in enumerate(shots)
                    if isinstance(shot,dict) and _card(selector,source,i)]
-        allowed = [i for i in range(len(shots)) if not _card(selector,source,i)] or list(range(len(shots)))
+        allowed = [i for i in range(len(shots)) if not _card(selector,source,i)]
         for index, shot in enumerate(shots):
             if index not in allowed:
                 continue
@@ -158,7 +158,9 @@ def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogu
                     (beginning-.12 < candidate_start < stop+.12)
                     or (beginning-.12 < candidate_start+seconds < stop+.12)
                     for beginning, stop in speech or [])
-                muted = muted or still
+                # Only the native-scene planner can certify complete spoken utterances.
+                muted = muted or still or any(candidate_start < stop and candidate_start+seconds > beginning
+                                               for beginning,stop in speech or [])
                 motion = max(0.0, min(60.0, _number(shot.get("motion")))) / 60
                 score = scores[index] * .6 + peak_scores[index] * 3.5 - quiet_scores[index] * 2
                 # Scare/impact beats (sudden sound jumps with motion) make the best reveals and cold opens.
@@ -183,6 +185,8 @@ def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogu
                     result["still"] = True
                 candidates.append((tier,full_window and not still, score, -source_index, -candidate_start,result))
     if not candidates:
+        if all(shot_lookup.get(str(source)) and all(_card(selector,Path(source),i) for i in range(len(shot_lookup[str(source)]))) for source in sources):
+            raise PipelineError("The available footage contains only detected promotional/title cards; no clean scene can be selected.")
         # Analysis may be incomplete even though the source itself is usable.
         # A quiet continuous opening remains preferable to aborting production.
         result={"source":str(sources[0]),"start":0.0,"duration":seconds,"muted":True}

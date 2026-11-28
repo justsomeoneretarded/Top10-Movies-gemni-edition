@@ -20,8 +20,8 @@ def test_intensity_query_names_the_genre_peak():
     assert intensity.intensity_query("unknown") == intensity.GENERIC
 
 
-def test_gemini_energy_counts_most_when_verified():
-    assert intensity.score(0.2, 0.2, 0.2, 1.0) > intensity.score(0.6, 0.6, 0.6)
+def test_visual_evidence_outweighs_generic_model_energy_when_the_scene_is_quiet():
+    assert intensity.score(0.2, 0.2, 0.2, 1.0) < intensity.score(0.6, 0.6, 0.6)
 
 
 def test_hook_is_the_most_intense_short_scene_not_the_most_relevant():
@@ -102,7 +102,8 @@ def test_music_bridges_out_of_a_scene_with_sound():
                 {"start": 5, "duration": 10, "type": "narration", "section_kind": "film"}]
     curve = sound_design.gain_curve(timeline, 1.0, 15, 15)
     rate = sound_design.CONTROL_RATE
-    assert curve[int(5.6 * rate)] > sound_design.MUSIC_LEVELS["narration"] + 0.2
+    assert curve[int(5.6 * rate)] <= sound_design.MUSIC_LEVELS["narration"] + 0.05
+    assert curve[int(4.5 * rate)] < sound_design.MUSIC_LEVELS["narration"]
     assert abs(curve[int(10 * rate)] - sound_design.MUSIC_LEVELS["narration"]) < 0.05
 
 
@@ -139,7 +140,7 @@ def test_scene_sound_carries_across_the_cut_without_a_drop(tmp_path, monkeypatch
                     "-i", "anullsrc=r=48000:cl=stereo", "-t", "4", "-c:v", "libx264", "-c:a", "aac", str(talk)], check=True)
     clip = tmp_path / "clip.mp4"
     gain = render.trailer_video(source, 2, 4, clip, fade_in=0.04, fade_out=0.06)
-    assert render.l_cut(talk, source, 6, gain_db=gain)
+    assert render.l_cut(talk, source, 6, gain_db=gain, source_min=2, source_max=8)
     before, after = _rms(clip, 3.7, 0.2), _rms(talk, 0.0, 0.15)
     assert abs(before - after) < 3.5          # no step at the cut
     assert _rms(talk, 0.9, 0.2) < after - 6   # then it settles under the narrator

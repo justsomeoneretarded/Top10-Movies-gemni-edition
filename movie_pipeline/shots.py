@@ -531,7 +531,8 @@ class ShotSelector:
                     self.cards[str(path)][index] = "title"
                 elif kind in {"promo", "rating"}:
                     self.cards[str(path)][index] = kind
-                elif kind == "text":
+                elif kind == "text" and (self.cards[str(path)][index] is not None or
+                        sum(c.isupper() for c in texts[index])/max(1,sum(c.isalpha() for c in texts[index])) > .7):
                     self.cards[str(path)][index] = "promo"
         self.card_texts[str(path)] = texts
         for index, shot in enumerate(shots):
@@ -698,7 +699,7 @@ class ShotSelector:
         except (RuntimeError, ValueError, KeyError):
             relevance = np.zeros(len(shots))
         # Optional second sources with unseen footage outrank an exhausted hero shot.
-        allowed = [i for i in range(len(shots)) if self.card_kind(path,i) is None] or list(range(len(shots)))
+        allowed = [i for i in range(len(shots)) if self.card_kind(path,i) is None]
         values = [float(relevance[i]) + (min(shot["motion"],40)/200 if action else 0)
                   - self.reuse_penalty(path,shot["start"],shot["end"]-shot["start"])
                   - self.visual_reuse_penalty(path,shot["start"],shot["end"]-shot["start"])
@@ -717,7 +718,9 @@ class ShotSelector:
         explicit_limit = maximum_shot is not None
         # The current line's delivery can shorten shots (hype) or allow longer holds (dramatic, calm).
         maximum_shot = min(moving_limit(self), maximum_shot or MAX_MOVING_SECONDS, float(getattr(self, "pace_limit", MAX_MOVING_SECONDS) or MAX_MOVING_SECONDS))
-        allowed = [i for i in range(len(shots)) if self.card_kind(path,i) is None] or list(range(len(shots)))
+        allowed = [i for i in range(len(shots)) if self.card_kind(path,i) is None]
+        if not allowed:
+            return []
         actor_names = getattr(self, "people", {}).get(str(path), [])
         about_person = bool(re.search(r"\b(actor|actress|performance|plays|portrays|starring|character)\b", text, re.IGNORECASE)) or any(name.casefold() in text.casefold() for name in actor_names)
         flags = getattr(self, "faces", {}).get(str(path), [False]*len(shots))

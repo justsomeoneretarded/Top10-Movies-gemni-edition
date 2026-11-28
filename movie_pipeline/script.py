@@ -699,6 +699,7 @@ class Writer:
         goal = target if isinstance(target, (int, float)) and target > 0 else None
         visible = narration_material({name: value for name, value in facts.items() if name not in {"titles", "other_titles"}})
         visible["source_evidence"] = source_evidence(facts)
+        visible.pop("episode_plan", None)
         if opening or closing:
             visible["count"] = max(1, facts.get("count") or len(facts.get("titles", [])))
         cache = self.cache_dir / f"{key('narration-v14-grounded', self.model, topic, brief, label, visible, goal)}.json" if self.cache_dir else None

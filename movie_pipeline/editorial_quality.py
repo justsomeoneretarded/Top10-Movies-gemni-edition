@@ -120,9 +120,11 @@ def edit_episode(writer, title, brief, sections, films):
                 original = section.get("paragraphs", [])
                 # Identity/shape protection, not a word quota or numerical fact blacklist.
                 if original and re.match(r"^(?:Number|No\.?|#)\s*\d+", original[0], re.I):
-                    if values[0] != original[0]:
-                        return sections
-                    if len(values) < 2:
+                    title_text = str(films[index].get("title",""))
+                    head = re.match(r"^(?:Number|No\.?|#)\s*" + str(index+1)
+                                    + r"\s*[:.\-]?\s*" + re.escape(title_text)
+                                    + r"(?:[.!?]\s*|$)", values[0], re.I)
+                    if head is None or not " ".join([values[0][head.end():],*values[1:]]).strip():
                         return sections
                 values = thought_paragraphs(values)
             result[i]["paragraphs"] = values

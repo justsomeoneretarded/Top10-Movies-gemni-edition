@@ -145,3 +145,27 @@ def test_actual_output_report_records_opening_diversity_and_final_script(tmp_pat
     report=json.loads((output/"editorial-quality-report.json").read_text())
     assert report["opening_distinct_titles"]==2 and report["advisories"]==[]
     assert (output/"final-script.txt").read_text().strip()=="The final spoken text."
+
+
+def test_stills_recovery_does_not_repeat_discovery_in_every_extra_round(monkeypatch,tmp_path):
+    from movie_pipeline import secondary_footage
+    primary=tmp_path/"movie-12-2160p.mp4"
+    primary.write_bytes(b"fixture")
+    primary.with_suffix(".json").write_text(json.dumps({"stills_fallback":True,"source":"verified title stills"}))
+    calls=[]
+    monkeypatch.setattr(secondary_footage,"fair_candidates",lambda *a,**k:calls.append(k) or [])
+    monkeypatch.setattr(secondary_footage,"require_disk",lambda *a,**k:None)
+    monkeypatch.setattr(secondary_footage.download_access,"routes",lambda:["direct"])
+    assert secondary_footage.download_secondary({"title":"A"},tmp_path,primary,(3840,2160),slot=3) is None
+    assert calls==[]
+    assert secondary_footage.download_secondary({"title":"A"},tmp_path,primary,(3840,2160),slot=2) is None
+    assert len(calls)==1
+
+
+def test_episode_can_repair_a_review_that_combined_the_announcement_and_body():
+    writer=Mock(model="test",cache_dir=None)
+    writer.ask.return_value={"edits":[{"id":0,"paragraphs":["Number 1: Border Shift.",
+                        "Seven engineers cross a closed border."]}]}
+    sections=[{"kind":"film","film":0,"paragraphs":["Number 1: Border Shift. Two engineers cross a border."]}]
+    result=edit_episode(writer,"One film","",sections,[{"title":"Border Shift","overview":"Seven engineers cross a closed border."}])
+    assert result[0]["paragraphs"]==writer.ask.return_value["edits"][0]["paragraphs"]
