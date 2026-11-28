@@ -219,3 +219,9 @@ def test_group_crop_keeps_two_faces_and_memoizes_detection(monkeypatch):
         assert crop.getpixel((520,80))[0]>200
         assert crop.getpixel((520,640))[2]>200
     assert detect.call_count==1
+
+
+@pytest.mark.parametrize("text",["AND CURTIS '50 CENT' JACKSON","THE DIRECTOR OF SNATCH"])
+def test_promotional_credit_lines_are_not_mistaken_for_story_images(text):
+    from movie_pipeline.shots import text_card_kind
+    assert text_card_kind(text)=="promo"

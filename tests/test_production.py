@@ -604,7 +604,8 @@ def test_produce_keeps_cta_between_reviews_and_retimes_metadata(monkeypatch, tmp
             assert review["shots"][0]["source"] == original
             assert records["review_previews"].count(original) == 2
             assert not [e for e in events if e["type"] == "trailer-audio"]
-            assert sum(e["duration"] for e in events if e["type"] == "cold-open") == pytest.approx(5)
+            assert sum(e["duration"] for e in events if e["type"] == "cold-open") == pytest.approx(11)
+            assert len({e["film"] for e in events if e["type"]=="cold-open"}) == 2
             assert not any(cue["text"] == "A complete scene sentence."
                            for cue in written_cues if cue["start"] > review["start"]/timeline["speed"])
         assert records["writes"] == 1

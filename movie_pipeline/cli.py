@@ -805,8 +805,8 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     for film, pool in zip(films, pools):
         for extra in list(pool[1:]):
             try:
-                selector.index(extra, shot_lookup[str(extra)])
                 selector.people[str(extra)] = film.get("cast", [])
+                selector.index(extra, shot_lookup[str(extra)])
             except Exception:  # noqa: BLE001 -- optional analysis failure uses the primary source.
                 pool.remove(extra)
                 print(f"Optional trailer analysis skipped for {film['title']}.", flush=True)

@@ -140,7 +140,9 @@ def text_card_kind(text: str) -> str | None:
     """'rating', 'promo' or 'text' for rating cards, release/studio cards and other text slates."""
     if re.search(r"rated\s+(?:g|pg|pg-13|r|nc-17)\b|\bmpa\b|approved for|audiences|restricted|under 17", text, re.IGNORECASE):
         return "rating"
-    if CARD_TEXT.search(text):
+    if CARD_TEXT.search(text) or re.search(r"\b(?:the )?(?:director|producer|creators?) of\b",text,re.I):
+        return "promo"
+    if re.fullmatch(r"\s*(?:AND|WITH|STARRING)\s+[A-Z0-9\s\'\"‘’“”.,-]{5,}",text.strip()):
         return "promo"
     if len(re.findall(r"\b[A-Za-z]{3,}\b", text)) >= 6:
         return "text"
@@ -527,6 +529,9 @@ class ShotSelector:
             for index in list(dict.fromkeys(ranked+sampled))[:12]:
                 texts[index] = frame_text(images[index].crop((0, 0, images[index].width, round(images[index].height*.80))))
                 kind = text_card_kind(texts[index])
+                cast_keys={re.sub(r"[^a-z0-9]","",name.casefold()) for name in getattr(self,"people",{}).get(str(path),[]) if isinstance(name,str)}
+                if re.sub(r"[^a-z0-9]","",texts[index].casefold()) in cast_keys:
+                    kind="promo"
                 if matches_title_card(texts[index],title):
                     self.cards[str(path)][index] = "title"
                 elif kind in {"promo", "rating"}:
