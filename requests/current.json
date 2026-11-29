@@ -1,0 +1,13 @@
+{
+  "title": "Top 5 Mind-Bending Sci-Fi Movies You Need to Watch",
+  "description": "Create a cinematic, suspenseful countdown of five mind-bending science fiction movies. Start with a hook about stories that challenge our understanding of reality, time, and identity. Count down from #5 to #1 using the supplied ranking. Explain each film’s premise and distinctive appeal without revealing twists or endings. Favor mysterious environments, dramatic close-ups, and striking science fiction imagery. Briefly pause narration during each entry for compelling trailer dialogue, then resume smoothly. Use restrained music beneath clear narration. Aim for 8–10 minutes. Create three readable thumbnail options centered on mystery and distorted reality, with short phrases such as “QUESTION REALITY” or “EXPECT THE UNEXPECTED.” Present the ranking as our editorial selection; do not invent ratings, awards, or streaming availability.",
+  "movies": "Inception (2010); Arrival (2016); The Prestige (2006); Predestination (2014); Coherence (2013)",
+  "content_type": "Movies",
+  "narrator": "Warguy",
+  "tts_model": "original",
+  "duration_minutes": "Auto",
+  "try_4k": true,
+  "source_repository": "justsomeoneretarded/Top10-Movies-gemni-edition",
+  "source_run_id": "45905532843",
+  "request_id": "scifi-peak-moments-20261129T195549Z"
+}
