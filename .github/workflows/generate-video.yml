@@ -142,6 +142,7 @@ permissions:
 concurrency:
   group: video-production
   cancel-in-progress: false
+  queue: max
 
 jobs:
   # ---- Parallel warm-up jobs: they fill the run's caches so "produce" can skip most heavy work.

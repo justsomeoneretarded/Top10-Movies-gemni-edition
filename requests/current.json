@@ -1,0 +1,13 @@
+{
+  "title": "5 Must-See Movies of 2026: Dune 3, Clayface & More",
+  "description": "Create a cinematic 2026 watchlist spanning science fiction, Hollywood crime, arena survival, body horror and epic adventure. Give each film its own identity. Explain the central character, the situation they face, what they want and what stands in their way. Make the recommendation through concrete story details and distinctive imagery. No AI slop, automatic masterpiece claims, cast-and-director roll calls, empty spectacle descriptions or forced excitement. Match the wording to each film’s verified release status when production happens, presenting any upcoming title as a watchlist pick rather than pretending it has already been reviewed.\n\nBuild the opening from arresting moments across two or three films. Favor striking scale, an approaching threat, a dangerous encounter, a transformation or a decisive action when the available footage supports it. Start with the strongest understandable moment and connect subsequent clips through compatible energy, movement or visual scale. Avoid an abrupt plunge from a major event into an uneventful shot.\n\nSynchronize each rank announcement with its banner, then allow a strong scene and its native sound to establish the film before continuing the narration. Preserve complete dramatic beats, include useful viewing breaks and keep transitions clean. Let one cinematic music bed support the episode while stepping back for meaningful scene sound. Thumbnails should combine recognizable characters with a striking, authentic visual motif and restrained, readable text.",
+  "movies": "Dune: Part Three (2026); The Further Mis-Adventures of Cliff Booth (2026); The Hunger Games: Sunrise on the Reaping (2026); Clayface (2026); The Odyssey (2026)",
+  "content_type": "Movies",
+  "narrator": "Warguy",
+  "tts_model": "original",
+  "duration_minutes": "Auto",
+  "try_4k": true,
+  "request_id": "five-watchlists-20261129T202728Z-5",
+  "batch_id": "five-watchlists-20261129T202728Z",
+  "input_set": 5
+}
