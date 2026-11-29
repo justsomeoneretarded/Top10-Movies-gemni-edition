@@ -114,7 +114,7 @@ def test_cached_images_are_validated_before_reuse(monkeypatch, tmp_path):
     url = "https://images.example.com/too-small.jpg"
     cache = tmp_path / "cache"
     cache.mkdir()
-    target = cache / (hashlib.sha256(url.encode()).hexdigest()[:24] + ".jpg")
+    target = cache / (hashlib.sha256(("photo-v2:"+url).encode()).hexdigest()[:24] + ".jpg")
     Image.new("RGB", (200, 100), "red").save(target)
     monkeypatch.setattr(discovery.requests, "get",
                         lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("offline")))

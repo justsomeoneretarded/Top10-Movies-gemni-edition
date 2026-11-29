@@ -164,7 +164,9 @@ def _download_secondary(film: dict, root: Path, primary: Path, minimum_size: tup
     accepted_sources = [json.loads(p.with_suffix(".json").read_text()).get("source", "") for p in existing]
     record = json.loads(primary.with_suffix('.json').read_text())
     if record.get('stills_fallback'):
-        return None  # no trailer was reachable for this film; do not search again
+        if slot != 2:
+            return None  # one bounded recovery after all primaries, not a retry per optional round
+        minimum_size = (1280, 720) if export_size()[1] >= 720 else minimum_size
     source = record.get('source')
     if not isinstance(source,str) or not source:
         return None

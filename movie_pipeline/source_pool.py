@@ -234,6 +234,10 @@ def promote_source_pool(pool: list[Path], *, ceiling: int | None = None) -> list
         details = source_detail(path)
         quality = min(details["detail_height"], ceiling or 2160) if details else 0
         identified = expected is None or identity == expected
-        rows.append((int(bool(details) and identified), quality if identified else 0, position, path))
-    rows.sort(key=lambda row: (-row[0], -row[1], row[2]))
-    return [row[3] for row in rows]
+        try:
+            stills = bool(json.loads(path.with_suffix(".json").read_text()).get("stills_fallback"))
+        except (OSError, ValueError, TypeError, AttributeError):
+            stills = False
+        rows.append((int(bool(details) and identified), int(not stills), quality if identified else 0, position, path))
+    rows.sort(key=lambda row: (-row[0], -row[1], -row[2], row[3]))
+    return [row[4] for row in rows]

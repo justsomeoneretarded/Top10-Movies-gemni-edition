@@ -140,7 +140,9 @@ def text_card_kind(text: str) -> str | None:
     """'rating', 'promo' or 'text' for rating cards, release/studio cards and other text slates."""
     if re.search(r"rated\s+(?:g|pg|pg-13|r|nc-17)\b|\bmpa\b|approved for|audiences|restricted|under 17", text, re.IGNORECASE):
         return "rating"
-    if CARD_TEXT.search(text):
+    if CARD_TEXT.search(text) or re.search(r"\b(?:the )?(?:director|producer|creators?) of\b",text,re.I):
+        return "promo"
+    if re.fullmatch(r"\s*(?:AND|WITH|STARRING)\s+[A-Z0-9\s\'\"‘’“”.,-]{5,}",text.strip()):
         return "promo"
     if len(re.findall(r"\b[A-Za-z]{3,}\b", text)) >= 6:
         return "text"
@@ -521,10 +523,22 @@ class ShotSelector:
                 score = max(scores[index][0],scores[index][1])-scores[index][2] if scores is not None else -1
                 if self.cards[str(path)][index] or plain or score > -.035:
                     candidates.append((score+(.04 if plain else 0),index))
-            for _score,index in sorted(candidates,reverse=True)[:12]:
-                texts[index] = frame_text(images[index])
+            ranked = [i for _,i in sorted(candidates,reverse=True)[:8]]
+            # Bright promotional overlays can escape the plain/dark-card heuristic.
+            sampled = [round(i*(len(images)-1)/3) for i in range(4)] if images else []
+            for index in list(dict.fromkeys(ranked+sampled))[:12]:
+                texts[index] = frame_text(images[index].crop((0, 0, images[index].width, round(images[index].height*.80))))
+                kind = text_card_kind(texts[index])
+                cast_keys={re.sub(r"[^a-z0-9]","",name.casefold()) for name in getattr(self,"people",{}).get(str(path),[]) if isinstance(name,str)}
+                if re.sub(r"[^a-z0-9]","",texts[index].casefold()) in cast_keys:
+                    kind="promo"
                 if matches_title_card(texts[index],title):
                     self.cards[str(path)][index] = "title"
+                elif kind in {"promo", "rating"}:
+                    self.cards[str(path)][index] = kind
+                elif kind == "text" and (self.cards[str(path)][index] is not None or
+                        sum(c.isupper() for c in texts[index])/max(1,sum(c.isalpha() for c in texts[index])) > .7):
+                    self.cards[str(path)][index] = "promo"
         self.card_texts[str(path)] = texts
         for index, shot in enumerate(shots):
             if shot.get("text_card") and self.cards[str(path)][index] != "title":
@@ -690,7 +704,7 @@ class ShotSelector:
         except (RuntimeError, ValueError, KeyError):
             relevance = np.zeros(len(shots))
         # Optional second sources with unseen footage outrank an exhausted hero shot.
-        allowed = [i for i in range(len(shots)) if self.card_kind(path,i) is None] or list(range(len(shots)))
+        allowed = [i for i in range(len(shots)) if self.card_kind(path,i) is None]
         values = [float(relevance[i]) + (min(shot["motion"],40)/200 if action else 0)
                   - self.reuse_penalty(path,shot["start"],shot["end"]-shot["start"])
                   - self.visual_reuse_penalty(path,shot["start"],shot["end"]-shot["start"])
@@ -709,7 +723,9 @@ class ShotSelector:
         explicit_limit = maximum_shot is not None
         # The current line's delivery can shorten shots (hype) or allow longer holds (dramatic, calm).
         maximum_shot = min(moving_limit(self), maximum_shot or MAX_MOVING_SECONDS, float(getattr(self, "pace_limit", MAX_MOVING_SECONDS) or MAX_MOVING_SECONDS))
-        allowed = [i for i in range(len(shots)) if self.card_kind(path,i) is None] or list(range(len(shots)))
+        allowed = [i for i in range(len(shots)) if self.card_kind(path,i) is None]
+        if not allowed:
+            return []
         actor_names = getattr(self, "people", {}).get(str(path), [])
         about_person = bool(re.search(r"\b(actor|actress|performance|plays|portrays|starring|character)\b", text, re.IGNORECASE)) or any(name.casefold() in text.casefold() for name in actor_names)
         flags = getattr(self, "faces", {}).get(str(path), [False]*len(shots))

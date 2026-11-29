@@ -144,7 +144,7 @@ def test_short_preview_holds_a_clean_frame_instead_of_crossing_a_title_card():
     assert result["duration"] == 3.5
 
 
-def test_card_indexing_ocr_fallback_reads_only_likely_slates(monkeypatch):
+def test_card_indexing_ocr_checks_likely_slates_and_bounded_bright_samples(monkeypatch):
     selected = selector([1,1])
     source = Path("show.mp4")
     selected.features = {str(source):[object(),object()]}
@@ -153,11 +153,11 @@ def test_card_indexing_ocr_fallback_reads_only_likely_slates(monkeypatch):
     selected.titles = {str(source):"The Bear"}
     slate = Image.new("RGB",(320,180),"black")
     ImageDraw.Draw(slate).rectangle((80,60,240,95),fill="white")
-    read = Mock(return_value="THE BEAR")
+    read = Mock(side_effect=["THE BEAR",""])
     monkeypatch.setattr("movie_pipeline.shots.frame_text",read)
     selected._index_cards(source,scenes(0,20),[slate,Image.new("RGB",(320,180),"gray")])
     assert selected.cards[str(source)] == ["title",None]
-    assert read.call_count == 1
+    assert read.call_count == 2  # one likely slate and one bounded coverage sample
     assert selected._source_intervals[str(source)][0]["kind"] == "card-exclusion"
 
 

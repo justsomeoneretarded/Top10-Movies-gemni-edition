@@ -152,7 +152,7 @@ def test_native_planner_uses_extra_pool_and_nonfatal_small_counts(monkeypatch,tm
     assert result["previews"][0]["source"]==str(b)
     assert len(result["inserts"][0])==2
     assert result["report"]["review_counts"]["0"]==3
-    assert result["report"]["opening_seconds"]<=3.2
+    assert result["report"]["opening_seconds"]==6  # one intact usable scene; no quota failure
 
 def test_photo_fallback_builds_a_diverse_still_only_pool(monkeypatch,tmp_path):
     from PIL import Image

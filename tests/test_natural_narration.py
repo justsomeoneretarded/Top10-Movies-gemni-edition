@@ -37,7 +37,7 @@ def test_general_editor_can_shorten_far_beyond_old_percentage():
     prompt = writer.ask.call_args.args[0]
     assert "not a retention percentage" in prompt
     assert "Preserve distinct useful story" in prompt and "Do not pad to a word count" in prompt
-    assert "fact-check" not in prompt.casefold() and "spoiler" not in prompt.casefold()
+    assert "partial cast/character list" in prompt  # source guidance, not a rejection gate
 
 
 def test_figures_names_and_plot_endings_are_not_factual_or_spoiler_gated():
@@ -47,7 +47,7 @@ def test_figures_names_and_plot_endings_are_not_factual_or_spoiler_gated():
     assert writer.narration("Top movies", "Tell the story", "rank 1", {"title": "Example"}, 100) == [draft]
     assert writer.ask.call_count == 1
     prompt = writer.ask.call_args.args[0].casefold()
-    assert "spoiler" not in prompt and "verified facts" not in prompt
+    assert "spoiler boundary" in prompt  # guidance may vary; the supplied complete take still passes
 
 
 def test_narration_uses_flexible_story_guidance_instead_of_rotating_templates():

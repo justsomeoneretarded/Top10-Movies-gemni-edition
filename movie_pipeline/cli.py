@@ -91,7 +91,7 @@ def write_ai_report(output: Path, films: list[dict], *, voice_route: dict | None
     save_json(output / "ai-production-report.json", report)
 
 
-COLD_OPEN_SECONDS = 5.0
+COLD_OPEN_SECONDS = 9.0
 REVIEW_PREVIEW_SECONDS = 5.0
 IMPACT_SECONDS = 3.2
 TEASE_SECONDS = 3.0  # a flash of number one at the end of the intro: a reason to stay to the end
@@ -189,7 +189,7 @@ def smooth_joins(parts: list[Path], tails: dict[str, dict], no_tail_parts: set[s
             report["l_cuts"] += 1
             continue
         try:
-            fade_out_part(Path(name), 0.6)
+            fade_out_part(Path(name), 0.18)
             report["fades"] += 1
         except (PipelineError, OSError, RuntimeError, ValueError):
             pass
@@ -782,6 +782,10 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
                              for film, pool in zip(films, pools) for source in pool}
     selector.peak_weight = {"horror": 1.1, "action": 1.1, "thriller": 1.0, "adventure": 0.9, "scifi": 0.9, "fantasy": 0.9}.get(genre, 0.6)
     selector.titles = {str(source): film["title"] for film, pool in zip(films, pools) for source in pool}
+    from .editorial_quality import genre_for_film
+    selector.peak_genres = {str(source):genre_for_film(film,genre)
+                            for film,pool in zip(films,pools) for source in pool}
+    selector.people = {str(source):film.get("cast",[]) for film,pool in zip(films,pools) for source in pool}
     for index, film in enumerate(films):
         trailer = trailers[index]
         try:
@@ -802,8 +806,8 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     for film, pool in zip(films, pools):
         for extra in list(pool[1:]):
             try:
-                selector.index(extra, shot_lookup[str(extra)])
                 selector.people[str(extra)] = film.get("cast", [])
+                selector.index(extra, shot_lookup[str(extra)])
             except Exception:  # noqa: BLE001 -- optional analysis failure uses the primary source.
                 pool.remove(extra)
                 print(f"Optional trailer analysis skipped for {film['title']}.", flush=True)
@@ -895,6 +899,22 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
         opening = cold_open_plan(selector, pools, shot_lookup, title+". "+brief, action,
                                  dialogue=dialogue, seconds=COLD_OPEN_SECONDS)
         opening_seconds = sum(shot["duration"] for shot in opening)
+    opening_titles = {clip["film_index"] for clip in opening}
+    if len(opening_titles) < 2 and len(pools) >= 2:
+        # Optional audio analysis may be sparse; still show another title with music only.
+        other_pools = [[] if i in opening_titles else pool for i,pool in enumerate(pools)]
+        try:
+            additions = cold_open_plan(selector,other_pools,shot_lookup,title+". "+brief,action,
+                                       dialogue=dialogue,seconds=6.0)
+            opening.extend(additions[:max(0,3-len(opening))])
+            opening_seconds = sum(clip["duration"] for clip in opening)
+        except (PipelineError,OSError,RuntimeError,ValueError):
+            print("Opening diversity limited by usable footage; keeping the verified opening.",flush=True)
+    if native_plan:
+        native_plan["opening"] = opening
+        native_plan["report"]["opening_titles"] = [films[c["film_index"]]["title"] for c in opening]
+        native_plan["report"]["opening_seconds"] = opening_seconds
+        save_json(work/"native-scenes.json",native_plan)
     for i, section in enumerate(script["sections"]):
         if section["kind"] == "film" and i not in previews:
             previews[i] = choose_preview(selector, pools[section["film"]], shot_lookup,
@@ -1021,7 +1041,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
         path = work / f"part-{len(parts):03}.mp4"
         sounding = smooth and not shot["muted"] and not shot.get("still")
         follows = number + 1 < len(opening) and not opening[number+1]["muted"] and not opening[number+1].get("still")
-        edges = ({"fade_in": 0.04 if previous_sound else None, "fade_out": 0.45 if follows else 0.06}
+        edges = ({"fade_in": 0.10 if previous_sound else None, "fade_out": 0.45 if follows else 0.06}
                  if sounding else {})
         try:
             gain_db = trailer_video(source, shot["start"], shot["duration"], path, muted=shot["muted"],
@@ -1081,7 +1101,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
             # settled before choosing the announcement's matching trailer still.
             preview_path = work / f"review-preview-{section_index}.mp4"
             preview_sound = smooth and not preview["muted"] and not preview.get("still")
-            edges = {"fade_in": 0.04, "fade_out": 0.06} if preview_sound else {}
+            edges = {"fade_in": 0.10, "fade_out": 0.18} if preview_sound else {}
             try:
                 preview_gain = trailer_video(source, preview["start"], preview["duration"], preview_path,
                               muted=preview["muted"], still=bool(preview.get("still", False)),
@@ -1096,7 +1116,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
                                          REVIEW_PREVIEW_SECONDS, section_action, dialogue=dialogue)
                 source = Path(preview["source"])
                 preview_sound = smooth and not preview["muted"] and not preview.get("still")
-                edges = {"fade_in": 0.04, "fade_out": 0.06} if preview_sound else {}
+                edges = {"fade_in": 0.10, "fade_out": 0.18} if preview_sound else {}
                 preview_gain = trailer_video(source, preview["start"], preview["duration"], preview_path,
                               muted=preview["muted"], still=bool(preview.get("still", False)),
                               still_motion="zoom_in" if preview.get("still") else None, **edges)
@@ -1240,7 +1260,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
                 try:
                     native_gain = trailer_video(Path(native_clip["source"]), native_clip["start"], native_clip["duration"],
                                   native_path, muted=native_clip.get("muted", False),
-                                  **({"fade_in": 0.04, "fade_out": 0.06} if native_sound else {}))
+                                  **({"fade_in": 0.10, "fade_out": 0.18} if native_sound else {}))
                 except (PipelineError, OSError, RuntimeError, ValueError) as exc:
                     print(f"Optional scene skipped ({type(exc).__name__}); preserving the review.", flush=True)
                 else:
@@ -1495,6 +1515,8 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     from .production_quality import write_quality_receipts
     write_quality_receipts(work, output, script, measured_repairs=measured_repairs,
                            visual_repairs=visual_repairs)
+    from .editorial_quality import write_editorial_report
+    write_editorial_report(output, work, films, script, timeline, speed=speed)
     for part in parts:
         part.unlink(missing_ok=True)
     validate_package(output, spec=spec)

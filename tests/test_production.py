@@ -319,9 +319,12 @@ def test_produce_keeps_cta_between_reviews_and_retimes_metadata(monkeypatch, tmp
         make(target, seconds)
 
     def cold_open_plan(selector, pools, shot_lookup, text, action, dialogue=None, seconds=5):
-        assert seconds == 5
+        assert seconds in {cli.COLD_OPEN_SECONDS,6.0}
         records['cold_open_planned'] = True
-        return [{'source': str(pools[0][0]), 'start': 40, 'duration': seconds, 'muted': True, 'film_index': 0}]
+        available=[i for i,pool in enumerate(pools) if pool]
+        selected=available[:3]
+        return [{'source':str(pools[i][0]),'start':40,'duration':seconds/len(selected),
+                 'muted':True,'film_index':i} for i in selected]
 
     def choose_preview(selector, sources, shot_lookup, text, seconds, action, dialogue=None):
         assert seconds == 5.0
@@ -601,7 +604,8 @@ def test_produce_keeps_cta_between_reviews_and_retimes_metadata(monkeypatch, tmp
             assert review["shots"][0]["source"] == original
             assert records["review_previews"].count(original) == 2
             assert not [e for e in events if e["type"] == "trailer-audio"]
-            assert sum(e["duration"] for e in events if e["type"] == "cold-open") == pytest.approx(5)
+            assert sum(e["duration"] for e in events if e["type"] == "cold-open") == pytest.approx(11)
+            assert len({e["film"] for e in events if e["type"]=="cold-open"}) == 2
             assert not any(cue["text"] == "A complete scene sentence."
                            for cue in written_cues if cue["start"] > review["start"]/timeline["speed"])
         assert records["writes"] == 1
@@ -717,10 +721,11 @@ def test_produce_keeps_cta_between_reviews_and_retimes_metadata(monkeypatch, tmp
     assert events[0]['type'] == 'brand-ident'
     assert events[1]['type'] == 'cold-open'
     assert events[0]['start'] == 0
-    assert sum(event['duration'] for event in events if event['type'] == 'cold-open') == pytest.approx(5)
+    assert sum(event['duration'] for event in events if event['type'] == 'cold-open') == pytest.approx(cli.COLD_OPEN_SECONDS)
+    assert len({event['film'] for event in events if event['type']=='cold-open'}) >= min(2,count)
     assert records['parts'][1] == records['trailer_renders'][0]['target']
     assert records['trailer_renders'][0]['muted'] is True
-    assert min(cue['start'] for cue in written_cues) == pytest.approx(7.3/timeline['speed'])
+    assert min(cue['start'] for cue in written_cues) == pytest.approx((2.3+cli.COLD_OPEN_SECONDS)/timeline['speed'])
     assert written_cues[0]['text'] == first
     previews = [event for event in events if event['type'] == 'review-preview']
     assert len(previews) == count
