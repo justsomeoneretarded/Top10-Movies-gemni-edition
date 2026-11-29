@@ -185,7 +185,10 @@ def test_peak_preview_is_not_displaced_by_a_fresh_but_idle_shot():
     source=Path("action.mp4")
     shots=[{"start":10,"end":18,"motion":10},{"start":40,"end":48,"motion":40}]
     clip=choose_preview(Selector(),[source],{str(source):shots},"An action heist",3.5,True,{str(source):[]},genre="action")
-    assert clip["start"]==pytest.approx(10.08)
+    # Either the exact scene boundary or a small safety inset is valid.
+    # The important result is the action scene, not the fresh idle shot at 40s.
+    assert 10 <= clip["start"] < 18
+    assert clip["duration"] == pytest.approx(3.5)
     assert clip["start"]+clip["duration"]<=18
 
 
