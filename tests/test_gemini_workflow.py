@@ -24,7 +24,7 @@ def test_backend_choice_secret_alias_and_models_reach_every_pipeline_job():
     assert dispatch["default"] == "Gemini with local fallback"
     assert data["on"]["workflow_call"]["inputs"]["ai_backend"] == {
         "type": "string", "default": "Gemini with local fallback"}
-    for name in ("prepare", "plan", "script", "footage", "produce"):
+    for name in ("prepare", "plan", "script", "footage", "story", "produce"):
         job = data["jobs"][name]
         env = job["env"]
         assert env["AI_BACKEND"] == "${{ inputs.ai_backend == 'Local' && 'local' || 'gemini' }}"
@@ -51,7 +51,8 @@ def test_backend_choice_secret_alias_and_models_reach_every_pipeline_job():
             assert "${{ inputs." not in command
         upload = next(step for step in job["steps"] if step.get("name") == "Bounded Gemini usage and capability diagnostics")
         assert upload["if"] == "always() && !cancelled()"
-        assert "work/gemini-usage-*.jsonl" in upload["with"]["path"]
+        assert (env["GEMINI_USAGE_REPORT"] in upload["with"]["path"] or
+                "work/gemini-usage-*.jsonl" in upload["with"]["path"])
 
 
 def test_tmdb_is_optional_only_for_selected_gemini_with_a_key(monkeypatch):
@@ -188,9 +189,11 @@ def test_free_api_work_is_not_fanned_out_across_warm_jobs():
     assert jobs["plan"]["if"] == "${{ inputs.ai_backend == 'Local' }}"
     assert jobs["script"]["if"] == "${{ inputs.ai_backend == 'Local' }}"
     assert jobs["footage"]["env"]["SCENE_DESCRIPTIONS"] == "${{ inputs.ai_backend == 'Local' && 'true' || 'false' }}"
-    assert jobs["produce"]["if"] == "${{ !cancelled() }}"
+    assert jobs["story"]["if"] == "${{ !cancelled() && inputs.ai_backend != 'Local' }}"
+    assert jobs["produce"]["if"] == "${{ !cancelled() && (inputs.ai_backend == 'Local' || needs.story.result == 'success') }}"
+    assert "story" in jobs["produce"]["needs"]
     assert jobs["footage"]["strategy"]["max-parallel"] == "2"
-    for name in ("prepare", "plan", "script", "footage", "produce"):
+    for name in ("prepare", "plan", "script", "footage", "story", "produce"):
         assert jobs[name]["env"]["GEMINI_MIN_INTERVAL_SECONDS"] == "${{ vars.GEMINI_MIN_INTERVAL_SECONDS || '12' }}"
 
 
