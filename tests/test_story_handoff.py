@@ -147,3 +147,21 @@ def test_producer_rejects_a_missing_required_handoff_before_downloading(monkeypa
     with pytest.raises(FileNotFoundError):
         cli.produce("Two", "", "A (2025); B (2026)", tmp_path, tmp_path/"output")
     download.assert_not_called()
+
+
+def test_phased_request_keeps_its_identity_when_provider_availability_changes(monkeypatch):
+    from movie_pipeline import cli
+    state = {"backend": "gemini", "text_model": "configured-model", "free_only": True,
+             "voice_fingerprints": {"WARGUY": "voice-a"}}
+    monkeypatch.setattr(cli, "ai_configuration", lambda: dict(state))
+    monkeypatch.setenv("STORY_PHASED_RUN", "true")
+    first = cli.ai_cache_configuration()
+    state["backend"] = "local"
+    assert cli.ai_cache_configuration() == first
+    state["text_model"] = "different-model"
+    assert cli.ai_cache_configuration() != first
+    state["text_model"] = "configured-model"
+    state["voice_fingerprints"] = {"WARGUY": "different-voice"}
+    assert cli.ai_cache_configuration() != first
+    monkeypatch.setenv("STORY_PHASED_RUN", "false")
+    assert cli.ai_cache_configuration()["backend"] == "local"

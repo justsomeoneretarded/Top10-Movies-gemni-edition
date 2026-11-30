@@ -661,6 +661,7 @@ jobs:
     timeout-minutes: 350
     env:
       PIPELINE_STAGE: story
+      STORY_PHASED_RUN: 'true'
       VIDEO_TITLE: ${{ inputs.title }}
       VIDEO_BRIEF: ${{ inputs.description }}
       MOVIE_LIST: ${{ inputs.movies }}
@@ -830,20 +831,24 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: story-handoff
+          overwrite: true
           path: story-handoff.tar.gz
           if-no-files-found: error
           retention-days: 1
-      - name: Story-stage Gemini usage diagnostics
+      - name: Bounded Gemini usage and capability diagnostics
+        continue-on-error: true
         if: always() && !cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: gemini-usage-story
+          overwrite: true
           path: |
             work/gemini-usage-story.jsonl
             work/gemini-preflight-story.json
           if-no-files-found: ignore
           retention-days: 2
       - name: Story-stage resource diagnostics
+        continue-on-error: true
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -865,6 +870,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
+      STORY_PHASED_RUN: ${{ inputs.ai_backend != 'Local' && 'true' || 'false' }}
       STORY_HANDOFF_REQUIRED: ${{ inputs.ai_backend != 'Local' && 'true' || 'false' }}
       VIDEO_TITLE: ${{ inputs.title }}
       VIDEO_BRIEF: ${{ inputs.description }}

@@ -57,6 +57,17 @@ def ai_configuration() -> dict:
     return configuration
 
 
+
+def ai_cache_configuration() -> dict:
+    configuration = ai_configuration()
+    if os.getenv("STORY_PHASED_RUN", "").lower() == "true":
+        # Bind the selected Gemini workflow, configured models/free policy and
+        # voice fingerprints; a transient provider fallback must not move the
+        # same reviewed input into another work directory on the next runner.
+        configuration = {**configuration, "backend": "gemini-story-stages-v1"}
+    return configuration
+
+
 def write_ai_report(output: Path, films: list[dict], *, voice_route: dict | None = None):
     """Keep actual cloud/fallback events and research provenance with the deliverable."""
     from collections import Counter
@@ -324,7 +335,7 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
     reference = voice_reference(narrator, Path(os.getenv("VOICE_DIR", "assets/voices")))
     # Include the resolver policy and writing model so stale identities/scripts are not reused.
     script_model = os.getenv("SCRIPT_MODEL", "gemma4:12b")
-    run_key = key("pipeline-v23-quality-repairs-evidence-v2", os.getenv("NARRATION_SPEED", "1.2"), title, brief, movies, content_type, narrator, script_model, ai_configuration(), vars(spec), selected_tts_model(), key(reference.read_bytes().hex()))
+    run_key = key("pipeline-v23-quality-repairs-evidence-v2", os.getenv("NARRATION_SPEED", "1.2"), title, brief, movies, content_type, narrator, script_model, ai_cache_configuration(), vars(spec), selected_tts_model(), key(reference.read_bytes().hex()))
     work = work / run_key
     work.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
@@ -401,7 +412,8 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
     from .voice import Narrator, captions
 
     ctx = setup_run(title, brief, movies, work, output, started)
-    if os.getenv("STORY_HANDOFF_REQUIRED", "").lower() == "true":
+    story_ready = os.getenv("STORY_HANDOFF_REQUIRED", "").lower() == "true"
+    if story_ready:
         from scripts.story_handoff import validate_ready
         validate_ready(ctx.work)
     from .thumbnail_studio import detect_genre
@@ -576,7 +588,10 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
     print(f"Script model: {writer.model}", flush=True)
     script_path = work / "script.json"
     script = json.loads(script_path.read_text()) if script_path.exists() else writer.write(title, brief, films, word_scale=_speed_words(), target_seconds=spec.target, trailer_seconds=expected_breaks, automatic=spec.automatic)
-    script = writer.refresh_editorial(title, brief, films, script, automatic=spec.automatic)
+    if not story_ready:
+        script = writer.refresh_editorial(title, brief, films, script, automatic=spec.automatic)
+    else:
+        print("Using the exact reviewed story handed off by preparation.", flush=True)
     refresh_availability(script, films)
     from .rank_intro import prepare_rank_intros
     script = prepare_rank_intros(script, films)
