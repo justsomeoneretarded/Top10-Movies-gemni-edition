@@ -415,7 +415,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
     story_ready = os.getenv("STORY_HANDOFF_REQUIRED", "").lower() == "true"
     if story_ready:
         from scripts.story_handoff import validate_ready
-        validate_ready(ctx.work)
+        story_receipt = validate_ready(ctx.work)
     from .thumbnail_studio import detect_genre
     from .editorial_policy import explicit_genre
     genre = explicit_genre(title, brief)
@@ -568,6 +568,12 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
     # Gemini's scene maps, verified against each file's real cuts, are ready BEFORE the script is
     # written: the writer sees what the footage can show, and the edit plan uses the same scenes.
     gemini_report = gemini_editing.edit_report(films, pools, scene_maps)
+    if story_ready:
+        gemini_report["script_context"] = "reviewed_story_handoff"
+        context_titles = set(story_receipt.get("scene_context_titles", []))
+        for row in gemini_report.get("titles", []):
+            row["script_saw_scenes"] = row.get("title") in context_titles
+        gemini_report["script_context_note"] = "Writing context came from preparation; the final source pool and timings are revalidated here."
     save_json(work / "gemini-edit-report.json", gemini_report)
     save_json(output / "gemini-edit-report.json", gemini_report)
     if not _gemini.enabled():
@@ -608,7 +614,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
 
     if story_only:
         from scripts.story_handoff import mark_ready
-        mark_ready(work)
+        mark_ready(work, scene_titles=[film["title"] for film in films if film.get("available_scenes")])
         notice("Story preparation", "Accepted-footage review and the complete reviewed script are ready for narration and editing.")
         return
 

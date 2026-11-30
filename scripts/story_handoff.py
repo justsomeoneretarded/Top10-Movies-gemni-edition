@@ -23,7 +23,7 @@ def script_digest(script):
     return hashlib.sha256(value).hexdigest()
 
 
-def mark_ready(work: Path):
+def mark_ready(work: Path, *, scene_titles=()):
     if not checkpoints.JOB.fullmatch(work.name):
         raise ValueError("Invalid story job key")
     script = json.loads((work / "script.json").read_text())
@@ -32,7 +32,11 @@ def mark_ready(work: Path):
             or any(not isinstance(section, dict) or not section.get("paragraphs")
                    for section in script["sections"])):
         raise ValueError("Incomplete story handoff")
+    if (not isinstance(scene_titles, (list, tuple)) or len(scene_titles) > 15
+            or any(not isinstance(title, str) or len(title) > 250 for title in scene_titles)):
+        raise ValueError("Invalid story scene-context provenance")
     receipt = {"version": VERSION, "job_key": work.name,
+               "scene_context_titles": list(dict.fromkeys(scene_titles)),
                "script_sha256": script_digest(script),
                "run_id": os.getenv("GITHUB_RUN_ID", ""),
                "commit": os.getenv("GITHUB_SHA", "")}

@@ -6,7 +6,7 @@ Gemini mode now runs accepted-footage review and the complete editorial/script p
 
 The handoff uses the existing 128 MiB checkpoint allowlist, scoped to the current job. It transfers reviewed JSON rather than downloaded media, credentials or model/Python caches, and expires after one day. An older ordinary cached script cannot overwrite this reviewed handoff. Source, speech, caption and final AV verification still run. Native footage and scene timing are revalidated on the final runner; some download/analysis setup may repeat. Same voice/model selections, free-only policy and output encoding are retained.
 
-Sequential jobs continue the same run/attempt's checkpoint numbering. Checkpoint retention remains newest two; earlier-attempt restore semantics are unchanged. Story-stage Gemini usage is carried into the final report when available.
+Sequential jobs continue the same run/attempt's checkpoint numbering. Checkpoint retention remains newest two; earlier-attempt restore semantics are unchanged. Story-stage Gemini usage is carried into the final report when available. Script scene-context coverage is attributed to the preparation job; fresh render-side analyses are not retroactively claimed as inputs to the earlier writing.
 
 This separates expensive stages rather than raising GitHub's hosted-runner limit. An unusually slow provider or runner can still exceed a stage's bounded runtime. Such failures remain visible; there is no indefinite retry, lower-quality substitution or paid call.
 

@@ -20,7 +20,7 @@ def prepared(tmp_path, monkeypatch):
                            {"kind": "film", "film": 0,
                             "paragraphs": ["Number 1: Example.", "A driver follows a stolen van."]}]}
     (work/"script.json").write_text(json.dumps(script))
-    handoff.mark_ready(work)
+    handoff.mark_ready(work, scene_titles=["Example"])
     return workspace, work
 
 
@@ -39,7 +39,9 @@ def test_reviewed_script_roundtrip_is_complete_scoped_and_scrubbed(prepared, tmp
     destination = tmp_path/"destination"
     assert handoff.restore_archive(destination, archive) >= 2
     restored = destination/"work"/"jobs"/work.name
-    assert handoff.validate_ready(restored)["job_key"] == work.name
+    receipt = handoff.validate_ready(restored)
+    assert receipt["job_key"] == work.name
+    assert receipt["scene_context_titles"] == ["Example"]
     script = json.loads((restored/"script.json").read_text())
     assert script["sections"][1]["paragraphs"][1] == "A driver follows a stolen van."
     assert "api_key" not in script["package"]
