@@ -89,6 +89,7 @@ def create_archive(workspace: Path, output: Path):
 
 def restore_archive(workspace: Path, archive: Path):
     workspace = workspace.resolve()
+    workspace.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="movie-story-handoff-") as temporary:
         isolated = Path(temporary)
         checkpoints.restore_snapshot(isolated, archive)
