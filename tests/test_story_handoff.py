@@ -167,3 +167,25 @@ def test_phased_request_keeps_its_identity_when_provider_availability_changes(mo
     assert cli.ai_cache_configuration() != first
     monkeypatch.setenv("STORY_PHASED_RUN", "false")
     assert cli.ai_cache_configuration()["backend"] == "local"
+
+
+def test_story_artifact_does_not_copy_even_verified_cached_audio(prepared, tmp_path):
+    import hashlib
+    import wave
+    workspace, work = prepared
+    speech = work/"speech"
+    speech.mkdir()
+    audio = speech/(("f"*20)+".wav")
+    with wave.open(str(audio), "wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(8000)
+        stream.writeframes(b"\\0\\0"*8000)
+    checks = work/"speech-checks"
+    checks.mkdir()
+    (checks/(("f"*20)+".verified.json")).write_text(json.dumps({
+        "audio_sha256": hashlib.sha256(audio.read_bytes()).hexdigest(),
+        "cues": [{"start": 0, "end": 1, "text": "fixture"}]}))
+    manifest = handoff.create_archive(workspace, tmp_path/"story.tar.gz")
+    assert not any(row["path"].endswith(".wav") for row in manifest["files"])
+    assert manifest["skipped"]["audio_not_requested"] >= 1

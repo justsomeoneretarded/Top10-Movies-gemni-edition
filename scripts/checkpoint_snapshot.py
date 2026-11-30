@@ -182,7 +182,7 @@ def add_bytes(archive, name: str, data: bytes):
     archive.addfile(member, io.BytesIO(data))
 
 
-def create_snapshot(workspace: Path, output: Path, *, max_bytes=MAX_BYTES, only_job=None):
+def create_snapshot(workspace: Path, output: Path, *, max_bytes=MAX_BYTES, only_job=None, include_audio=True):
     workspace = workspace.resolve()
     if not 65536 <= max_bytes <= MAX_BYTES:
         raise ValueError("invalid_budget")
@@ -196,6 +196,9 @@ def create_snapshot(workspace: Path, output: Path, *, max_bytes=MAX_BYTES, only_
     try:
         with tarfile.open(temporary, "w:gz", compresslevel=1, format=tarfile.USTAR_FORMAT) as archive:
             for relative in candidates(workspace, only_job=only_job):
+                if not include_audio and relative.suffix == ".wav":
+                    skipped["audio_not_requested"] += 1
+                    continue
                 if len(selected) >= MAX_FILES:
                     skipped["file_limit"] += 1
                     continue

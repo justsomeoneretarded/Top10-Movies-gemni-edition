@@ -81,7 +81,7 @@ def find_ready(workspace: Path):
 def create_archive(workspace: Path, output: Path):
     workspace = workspace.resolve()
     work, _ = find_ready(workspace)
-    manifest = checkpoints.create_snapshot(workspace, output, only_job=work.name)
+    manifest = checkpoints.create_snapshot(workspace, output, only_job=work.name, include_audio=False)
     members = {row["path"] for row in manifest["files"]}
     needed = {str(PurePosixPath("work", "jobs", work.name, name))
               for name in ("script.json", RECEIPT)}
