@@ -56,6 +56,11 @@ def clean_window(selector, path, start, seconds, *, still=False):
                 continue
             checked += 1
             kind = text_card_kind(text)
+            if kind == "text":
+                # In-world signs, documents and ordinary subtitles are not automatically promos.
+                letters = [char for char in text if char.isalpha()]
+                if not letters or sum(char.isupper() for char in letters)/len(letters) < .72:
+                    kind = None
             title = getattr(selector, "titles", {}).get(str(path), "")
             if title and matches_title_card(text, title):
                 kind = "title"

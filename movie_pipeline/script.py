@@ -702,6 +702,8 @@ class Writer:
         visible = narration_material({name: value for name, value in facts.items() if name not in {"titles", "other_titles"}})
         visible["source_evidence"] = source_evidence(facts)
         visible.pop("episode_plan", None)
+        visible.pop("available_scenes", None)
+        visible["source_evidence"].pop("editorial_guidance", None)  # clip labels are not spoken plot facts
         if opening or closing:
             visible["count"] = max(1, facts.get("count") or len(facts.get("titles", [])))
         cache = self.cache_dir / f"{key('narration-v15-evidence', self.model, topic, brief, label, visible, goal)}.json" if self.cache_dir else None

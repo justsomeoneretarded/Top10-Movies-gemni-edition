@@ -9,6 +9,7 @@ This change follows inspection of the finished sci-fi comparisons and watchlist 
 - The final intro uses up to two complete sentences. A sentence is never sliced to hit a duration. Auto review length receives planning guidance without padding or a fatal runtime gate.
 - Standalone rank announcements normalize ASR's “1. Title” versus “Number 1: Title” only when the numerical rank agrees. Rank/title omissions, substitutions and added speech remain rejected. Normal review verification is unchanged.
 - Selected opening, preview, native and narrated intervals receive bounded local OCR checks beyond the midpoint. Review-star cards, quoted review slates, plural director credits and poster/key-art candidates are excluded. Missing OCR or an exhausted optional budget is reported as unavailable rather than certified clean.
+- When a short, strong complete visual scene lacks verified original sound, at most one such pause per review can use the music bed. It is explicitly muted, has no invented dialogue/captions, is checked for cards, and is never counted as verified native audio.
 - Thumbnail compositions 1 and 2 retain their composition paths. Options 3–10 compare focal full-bleed crops and pairs, avoid portrait strips on blurred padding, use a gentler grade, and include genre/content review of independently discovered photos. Reused designs are explicitly reported. Discovery failure remains nonfatal; 6–10 remain still-image-only.
 
 ## Outputs and safeguards

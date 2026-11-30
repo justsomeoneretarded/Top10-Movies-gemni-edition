@@ -1,0 +1,43 @@
+name: Observed production evidence
+on:
+  push:
+    branches: ['fix/production-quality-20261130']
+    paths:
+      - '.github/workflows/editorial-evidence.yml'
+      - 'scripts/verify_editorial_evidence.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect-existing-output:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      EVIDENCE_JOB_HASH: ''
+      SCENE_DESCRIPTIONS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install bounded inspection dependencies
+        timeout-minutes: 6
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg tesseract-ocr fonts-dejavu-core
+          python -m pip install --disable-pip-version-check -e '.[test]'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46303800901'
+          name: 'movie-video-7'
+          path: evidence-input/final
+      - name: Exercise fixes on actual existing production evidence
+        run: python -m scripts.verify_editorial_evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: observed-quality-evidence
+          path: evidence-output
+          retention-days: 2

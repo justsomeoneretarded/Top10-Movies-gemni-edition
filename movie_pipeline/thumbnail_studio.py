@@ -935,7 +935,7 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
         try:
             repeats = sum(_same_source(candidate, old) for old in used)
             film_use = sum(candidate.film == old.film for old in used)
-            rank_values[id(candidate)] = _candidate_readability(candidate) - repeats * 3.2 - film_use * .35
+            rank_values[id(candidate)] = _candidate_readability(candidate) - repeats * 2.0 - film_use * .35
         except (OSError, ValueError, RuntimeError, cv2.error):
             rank_values[id(candidate)] = -10.0
             metric_failures += 1
@@ -947,7 +947,7 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
     fresh = [c for c in clean_pool if not any(_same_source(c,old) for old in used)]
     # A low-detail poster should not win merely because it is unused.
     # Compare a wider but still bounded pool, including alternate pairings.
-    leads = sorted(fresh or clean_pool, key=rank, reverse=True)[:6]
+    leads = sorted(clean_pool, key=rank, reverse=True)[:6]
     best = None
     attempts = 0
     failures = 0

@@ -192,3 +192,24 @@ def test_thumbnail_duplicates_are_a_penalty_not_an_invisible_success():
     reused, report = studio._composition_score(image, [candidate], [candidate], [image.copy()])
     assert reused < fresh
     assert report["near_duplicate_designs"] == 1
+
+
+def test_visual_pause_does_not_relax_or_fake_native_dialogue_checks():
+    candidate = {"source": "source.mp4", "start": 10, "duration": 6,
+                 "coherent_start": 10, "coherent_end": 16, "semantic_strength": .1}
+    result = moments.visual_beat(candidate)
+    assert result["muted"] is True and result["cues"] == []
+    assert result["native_verified"] is False and result["visual_only"] is True
+    assert result["start"] == 10 and result["duration"] == 6
+    assert moments.visual_beat(candidate | {"semantic_strength": 0}) is None
+    assert moments.visual_beat(candidate | {"duration": 12}) is None
+    assert moments.visual_beat(candidate | {"coherent_end": 14}) is None
+
+
+def test_ordinary_in_world_writing_is_not_a_promotional_card(monkeypatch):
+    monkeypatch.setattr("movie_pipeline.window_review.shutil.which", lambda command: "/usr/bin/tesseract")
+    monkeypatch.setattr(shots, "get_frame", lambda *args: Image.new("RGB", (640, 360), "gray"))
+    monkeypatch.setattr(shots, "frame_text", lambda image: "The missing witness was last seen near the railway station.")
+    selector = SimpleNamespace(titles={})
+    assert clean_window(selector, Path("source.mp4"), 5, 4)
+    assert selector.window_review["rejected_windows"] == []

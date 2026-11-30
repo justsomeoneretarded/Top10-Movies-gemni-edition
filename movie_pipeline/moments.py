@@ -227,6 +227,23 @@ def _enrich(candidate, dialogue, recognizer, work):
         extent=(max(low,coherent_low),min(high,coherent_high))
     return complete_window(candidate,cues,extent)
 
+def visual_beat(candidate):
+    """A rare clean visual pause may use music when original sound cannot be verified.
+
+    Keep the whole local scene, never manufacture dialogue or chop a payoff to fit.
+    """
+    start = float(candidate.get("start", 0))
+    seconds = float(candidate.get("duration", 0))
+    low = float(candidate.get("coherent_start", start))
+    high = float(candidate.get("coherent_end", start+seconds))
+    strength = float(candidate.get("semantic_strength", 0))
+    if not (all(math.isfinite(v) for v in (start, seconds, low, high, strength))
+            and 3 <= seconds <= 8.5 and low <= start < start+seconds <= high+.001
+            and strength > .025):
+        return None
+    return {**candidate, "muted": True, "cues": [], "native_verified": False,
+            "visual_only": True, "fallback_reason": "complete_original_sound_not_verified"}
+
 def _usable(selector,clip,shot_lookup):
     check = getattr(selector, "window_clean", None)
     if callable(check) and check(Path(clip["source"]), clip["start"], clip["duration"]) is False:
@@ -376,6 +393,8 @@ def plan_episode(selector,pools,shot_lookup,films,sections,speech,dialogue,recog
                 clip=_enrich(candidate,dialogue,recognizer,work)
             except (OSError,ValueError,RuntimeError):
                 clip=None
+            if clip is None and not any(c.get("visual_only") for c in chosen):
+                clip = visual_beat(candidate)
             if clip is None or not _usable(selector,clip,shot_lookup):
                 continue
             if any(c["source"]==clip["source"] and _overlap(c,clip) for c in used):
@@ -396,4 +415,5 @@ def plan_episode(selector,pools,shot_lookup,films,sections,speech,dialogue,recog
                       "opening_reordered_by_gemini":opening_reordered,
                       "visual_hint_sources":len({c["source"] for c in used if c.get("visual_analysis")}),
                       "visual_hint_timing_authority":"local_shots_and_complete_transcript",
+                      "visual_only_moments":sum(bool(c.get("visual_only")) for c in used),
                       "native_moments":sum(c.get("native_verified",False) and not c.get("muted",True) for c in used),"review_counts":{str(i):1+len(inserts.get(i,{})) for i in previews}}}

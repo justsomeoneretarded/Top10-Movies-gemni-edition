@@ -44,10 +44,10 @@ def prose_findings(paragraphs):
     return findings
 
 
-def _packet(film):
+def _packet(film, limit=5000):
     packet = source_evidence(film)
     # Keep the budget per film, rather than truncating away the last titles.
-    remaining = 5000
+    remaining = limit
     story = {}
     for name, value in packet["source_story"].items():
         if remaining <= 0:
@@ -99,7 +99,7 @@ def review_script(writer, title, brief, films, script):
         excluded = {section.get("availability_text", ""), section.get("bridge", "")}
         paragraphs = [p for p in paragraphs if p not in excluded]
         entries.append({"id": i, "rank": f+1, "title": films[f]["title"],
-                        "paragraphs": paragraphs, "evidence": _packet(films[f]),
+                        "paragraphs": paragraphs, "evidence": _packet(films[f], max(1200, min(5000, 22000//max(1, len(films))))),
                         "editorial_findings": prose_findings(paragraphs)})
     if not entries:
         return result
