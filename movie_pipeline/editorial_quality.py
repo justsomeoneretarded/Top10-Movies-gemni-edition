@@ -23,7 +23,7 @@ WRITING_CONTRACT = (
 
 STORY_KEYS = ("overview", "premise", "plot", "plot_summary", "synopsis", "storyline",
               "wiki_plot", "wiki_synopsis", "research_plot", "story", "wiki_summary", "summary",
-              "research_notes", "grounded_notes")
+              "research_notes", "grounded_notes", "character_context")
 
 
 def source_evidence(facts):
@@ -102,7 +102,7 @@ def edit_episode(writer, title, brief, sections, films):
         evidence.append(packet)
     payload = [{"id": i, "kind": s.get("kind"), "film": s.get("film"),
                 "paragraphs": s.get("paragraphs", [])} for i, s in enumerate(sections)]
-    digest = key("episode-grounded-v1", writer.model, title, brief, payload, evidence)
+    digest = key("episode-grounded-v2", writer.model, title, brief, payload, evidence)
     cache = writer.cache_dir / f"{digest}.json" if writer.cache_dir else None
     try:
         if cache and cache.exists():

@@ -324,7 +324,7 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
     reference = voice_reference(narrator, Path(os.getenv("VOICE_DIR", "assets/voices")))
     # Include the resolver policy and writing model so stale identities/scripts are not reused.
     script_model = os.getenv("SCRIPT_MODEL", "gemma4:12b")
-    run_key = key("pipeline-v23-quality-repairs", os.getenv("NARRATION_SPEED", "1.2"), title, brief, movies, content_type, narrator, script_model, ai_configuration(), vars(spec), selected_tts_model(), key(reference.read_bytes().hex()))
+    run_key = key("pipeline-v23-quality-repairs-evidence-v2", os.getenv("NARRATION_SPEED", "1.2"), title, brief, movies, content_type, narrator, script_model, ai_configuration(), vars(spec), selected_tts_model(), key(reference.read_bytes().hex()))
     work = work / run_key
     work.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
@@ -1517,6 +1517,8 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
                            visual_repairs=visual_repairs)
     from .editorial_quality import write_editorial_report
     write_editorial_report(output, work, films, script, timeline, speed=speed)
+    save_json(output / "selected-window-review.json", getattr(selector, "window_review", {"status": "not_available"}))
+    save_json(output / "story-review.json", script.get("package", {}).get("story_review", {"status": "not_available"}))
     for part in parts:
         part.unlink(missing_ok=True)
     validate_package(output, spec=spec)

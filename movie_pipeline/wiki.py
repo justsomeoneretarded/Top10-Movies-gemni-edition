@@ -1,8 +1,7 @@
 """Keyless Wikipedia context: lead summary, production and reception notes.
 
-Plot/synopsis sections are deliberately skipped so narration stays
-spoiler-light. Everything here is optional enrichment; any failure returns an
-empty dict and production continues with TMDB facts alone.
+Bounded premise and character-role excerpts anchor spoken story claims.
+Later plot sections are not used as a recap. Enrichment remains optional.
 """
 from __future__ import annotations
 
@@ -80,7 +79,15 @@ def wikipedia_context(film: dict) -> dict:
         lead, parts = sections(pages[0]["extract"])
         production = " ".join(body for name, body in parts.items() if PRODUCTION.search(name) and not SKIP.search(name))
         reception = " ".join(body for name, body in parts.items() if RECEPTION.search(name) and not SKIP.search(name))
-        context = {"wiki_url": "https://en.wikipedia.org/wiki/" + pages[0]["title"].replace(" ", "_"),
+        # Lead summaries often list actors before they explain the story.
+        # Ground character roles separately; billing order never identifies the protagonist.
+        premise = next((body for name, body in parts.items()
+                        if re.fullmatch(r"premise|plot|synopsis", name, re.I)), "")
+        premise = "\n\n".join(premise.split("\n\n")[:2])
+        roles = " ".join(body for name, body in parts.items()
+                         if re.fullmatch(r"cast(?: and characters)?|characters", name, re.I))
+        context = {"wiki_plot": trim(premise, 2200), "character_context": trim(roles, 2600),
+                   "wiki_url": "https://en.wikipedia.org/wiki/" + pages[0]["title"].replace(" ", "_"),
                    "wiki_summary": trim(lead, 900), "wiki_production": trim(production, 1100),
                    "wiki_reception": trim(reception, 900)}
         return {name: value for name, value in context.items() if value}

@@ -1,0 +1,194 @@
+"""Observed production regressions: rank formatting, story roles, cards and composition."""
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+import json
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+from movie_pipeline.voice import speech_check
+from movie_pipeline.story_review import review_script, concise_intro, prose_findings
+from movie_pipeline.editorial_quality import source_evidence
+from movie_pipeline import shots, previews, moments, thumbnail_studio as studio
+from movie_pipeline.window_review import clean_window
+
+
+@pytest.mark.parametrize("title", ["Reacher", "Adolescence", "Dr. Strangelove", "The Night Manager",
+                                   "1917", "A Clockwork Orange"])
+def test_asr_number_label_formatting_keeps_the_exact_rank_and_title(title):
+    verdict = speech_check(f"Number 1: {title}.", [{"start": 0, "end": 3, "text": f"1. {title}"}])
+    assert verdict["accepted"], verdict
+    assert verdict["rank_label_normalized"]
+    assert verdict["coverage"] == verdict["precision"] == 1
+
+
+@pytest.mark.parametrize("heard", ["2. Reacher", "1.", "1. Rachel", "1. Arrival",
+                                   "1. Reacher thanks for watching", "Reacher"])
+def test_rank_normalization_never_accepts_wrong_title_rank_or_extra_speech(heard):
+    assert not speech_check("Number 1: Reacher.", [{"start": 0, "end": 3, "text": heard}])["accepted"]
+
+
+def test_rank_normalization_does_not_discard_words_from_a_review():
+    expected = "Number 1: Reacher. A retired soldier investigates a murder in a small town."
+    heard = "1. Reacher."
+    assert not speech_check(expected, [{"start": 0, "end": 3, "text": heard}])["accepted"]
+
+
+def episode():
+    return {"sections": [{"kind": "intro", "paragraphs": [
+        "Five stories about people hiding dangerous secrets.",
+        "They will change everything you think about television.",
+        "Every recommendation is worth watching."]},
+        {"kind": "film", "film": 0, "paragraphs": [
+            "Number 1: Cedar House.", "Vince owns the restaurant and Jake brings his debts."],
+         "delivery": ["hype", "dramatic"]}], "package": {}}
+
+
+def evidence():
+    return [{"title": "Cedar House", "overview":
+             "Jake owns a restaurant. His brother Vince returns with debts.",
+             "characters": ["Vince", "Jake"],
+             "character_context": "Jake is the restaurateur. Vince is his indebted brother."}]
+
+
+def test_final_review_receives_roles_and_adopts_a_quoted_role_correction(tmp_path):
+    writer = SimpleNamespace(model="test", cache_dir=tmp_path, ask=Mock(return_value={"reviews": [{
+        "id": 1, "issue": "The brothers' roles were reversed.",
+        "paragraphs": ["Number 1: Cedar House.",
+                       "Jake owns a restaurant, and his brother Vince brings his debts back home."],
+        "source_quotes": ["Jake owns a restaurant. His brother Vince returns with debts."]}]}))
+    before = episode()
+    saved = deepcopy(before)
+    result = review_script(writer, "One crime show", "", evidence(), before)
+    assert before == saved
+    assert result["sections"][1]["paragraphs"][1].startswith("Jake owns")
+    assert result["sections"][1]["delivery"] == ["hype", "dramatic"]
+    assert result["package"]["story_review"]["adopted_sections"][0]["id"] == 1
+    assert "character_context" in writer.ask.call_args.args[0]
+    assert "first cast member" in writer.ask.call_args.args[0]
+    writer.ask.reset_mock()
+    again = review_script(writer, "One crime show", "", evidence(), result)
+    assert again == result
+    writer.ask.assert_not_called()
+
+
+@pytest.mark.parametrize("quotes,title,body", [
+    (["A fabricated quotation about two brothers."], "Cedar House", "Unsupported."),
+    (["Jake owns a restaurant."], "Wrong Show", "Wrong production."),
+    ([], "Cedar House", "Unanchored."),
+])
+def test_invalid_final_story_revision_retains_the_complete_review(quotes, title, body):
+    writer = SimpleNamespace(model="test", cache_dir=None, ask=Mock(return_value={"reviews": [{
+        "id": 1, "issue": "edit", "paragraphs": [f"Number 1: {title}.", body],
+        "source_quotes": quotes}]}))
+    original = episode()
+    result = review_script(writer, "One show", "", evidence(), original)
+    assert result["sections"][1] == original["sections"][1]
+    assert not result["package"]["story_review"]["adopted_sections"]
+
+
+def test_model_outage_is_nonfatal_and_never_reported_as_verified():
+    writer = SimpleNamespace(model="test", cache_dir=None, ask=Mock(side_effect=ValueError("offline")))
+    result = review_script(writer, "One show", "", evidence(), episode())
+    assert result["sections"][1]["paragraphs"]
+    assert result["package"]["story_review"]["status"] == "unavailable"
+
+
+def test_role_evidence_is_not_replaced_by_a_cast_list_or_visual_plan():
+    film = evidence()[0] | {"episode_plan": {"group": "Both brothers run the restaurant."}}
+    packet = source_evidence(film)
+    assert packet["source_story"]["character_context"].startswith("Jake")
+    assert "episode_plan" not in packet["source_story"]
+
+
+def test_intro_compaction_keeps_complete_sentences_and_handles_abbreviations():
+    long = "A very long but complete sentence " + "with useful detail "*25 + "."
+    assert concise_intro([long]) == [long]
+    assert len(concise_intro(episode()["sections"][0]["paragraphs"])[0].split(". ")) <= 2
+    assert concise_intro(["Dr. Ada has vanished. Her brother follows her into a locked ward."]) == [
+        "Dr. Ada has vanished. Her brother follows her into a locked ward."]
+
+
+def test_editorial_feedback_is_not_an_adjective_replacement_engine():
+    assert prose_findings(["The appeal lies in how it explores significant themes."])
+    assert prose_findings(["An action-packed montage highlights the danger."])
+    assert not prose_findings(["Compelling evidence points the detective toward a locked warehouse."])
+
+
+@pytest.mark.parametrize("text", ['"THRILLING"\n****', "FROM THE DIRECTORS OF DAYBREAKERS",
+                                  "THE DIRECTORS OF SNATCH", "★★★★"])
+def test_actual_promotional_card_patterns_are_rejected(text):
+    assert shots.text_card_kind(text) in {"promo", "rating"}
+
+
+def test_selected_window_checks_beyond_the_midpoint_and_caches_frames(monkeypatch):
+    monkeypatch.setattr("movie_pipeline.window_review.shutil.which", lambda command: "/usr/bin/tesseract")
+    seen = []
+    def frame(path, second):
+        seen.append(second)
+        picture = Image.new("RGB", (640, 360), "gray")
+        picture.info["tick"] = second
+        return picture
+    monkeypatch.setattr(shots, "get_frame", frame)
+    # New copies/crops discard info, so make the second inspected frame a credit.
+    read = Mock(side_effect=["", '"THRILLING"\n****'])
+    monkeypatch.setattr(shots, "frame_text", read)
+    selector = SimpleNamespace(titles={})
+    assert clean_window(selector, Path("source.mp4"), 10, 6) is False
+    assert len(seen) == 2
+    assert selector.window_review["rejected_windows"][0]["kind"] == "promo"
+    assert clean_window(selector, Path("source.mp4"), 10, 6) is False
+    assert len(seen) == 2
+
+
+def test_unavailable_ocr_is_explicitly_unavailable_not_claimed_clean(monkeypatch):
+    monkeypatch.setattr("movie_pipeline.window_review.shutil.which", lambda command: None)
+    selector = SimpleNamespace()
+    assert clean_window(selector, Path("source.mp4"), 2, 4)
+    assert selector.window_review["checked_windows"] == 0
+    assert selector.window_review["unavailable_windows"] == 1
+
+
+def test_preview_retries_other_windows_after_actual_interval_rejects_a_card():
+    source = Path("source.mp4")
+    selector = SimpleNamespace(
+        card_kind=lambda *args: None,
+        relevance=lambda *args: np.array([.8, .2]),
+        window_clean=lambda path, start, seconds, **kwargs: start >= 20,
+    )
+    result = previews.choose_preview(selector, [source], {str(source): [
+        {"start": 4, "end": 12, "motion": 20},
+        {"start": 24, "end": 32, "motion": 20}]}, "An action moment", 4, True)
+    assert result["start"] >= 20
+
+
+def test_native_window_cannot_override_a_rejected_promotional_interval():
+    selector = SimpleNamespace(window_clean=lambda *args: False)
+    assert moments._usable(selector, {"source": "source.mp4", "start": 2, "duration": 5}, {}) is False
+
+
+def test_new_thumbnail_designs_use_full_bleed_not_a_padded_portrait_strip(monkeypatch):
+    image = Image.new("RGB", (600, 1000), "#28384d")
+    ImageDraw.Draw(image).ellipse((140, 70, 400, 400), fill="#dcc5b0")
+    candidate = studio.Candidate(image, 0, "publicity-fallback", score=8)
+    candidate.face = (140, 70, 260, 330)
+    candidate.notes = {"good_face": True, "face_quality": 4}
+    # Portrait-strip behavior is forbidden specifically in options 3–10.
+    monkeypatch.setattr("movie_pipeline.thumbnail_checks.group_safe_crop",
+                        lambda *args, **kwargs: pytest.fail("must use a focal full-bleed crop"))
+    output, chosen, report = studio._alternative_design(
+        [candidate], [], [], 3, studio.GENRE_PROFILES["action"], "blockbuster")
+    assert output.size == (1280, 720) and chosen == [candidate]
+    assert report["attempts"] <= 24
+
+
+def test_thumbnail_duplicates_are_a_penalty_not_an_invisible_success():
+    image = Image.new("RGB", (1280, 720), "#304a80")
+    ImageDraw.Draw(image).rectangle((100, 100, 600, 650), fill="#ebbf90")
+    candidate = studio.Candidate(image, 0, "publicity", score=8)
+    fresh, _ = studio._composition_score(image, [candidate], [], [])
+    reused, report = studio._composition_score(image, [candidate], [candidate], [image.copy()])
+    assert reused < fresh
+    assert report["near_duplicate_designs"] == 1

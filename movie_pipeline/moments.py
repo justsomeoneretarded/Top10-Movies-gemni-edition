@@ -228,6 +228,9 @@ def _enrich(candidate, dialogue, recognizer, work):
     return complete_window(candidate,cues,extent)
 
 def _usable(selector,clip,shot_lookup):
+    check = getattr(selector, "window_clean", None)
+    if callable(check) and check(Path(clip["source"]), clip["start"], clip["duration"]) is False:
+        return False
     source=Path(clip["source"])
     if getattr(selector,"freshness",lambda *_:1)(source,clip["start"],clip["duration"])<.98:
         return False
