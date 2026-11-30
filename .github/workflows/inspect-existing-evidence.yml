@@ -1,0 +1,77 @@
+name: Inspect existing production evidence
+on:
+  push:
+    branches: [diagnostics/quality-audit-20261130t055538z]
+    paths: [.github/workflows/inspect-existing-evidence.yml, scripts/inspect_existing_evidence.py]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - case: "gemini-scifi"
+            run_id: "46303800901"
+            artifact: "movie-video-7"
+            speech: ""
+            sample_plan: "{\"intro_end\":19.433332999999998,\"chapters\":[{\"start\":0,\"title\":\"Intro\"},{\"start\":19.433332999999998,\"title\":\"#5 Coherence (2013)\"},{\"start\":59.233334,\"title\":\"#4 Predestination (2014)\"},{\"start\":95.36666699999999,\"title\":\"#3 The Prestige (2006)\"},{\"start\":136.633334,\"title\":\"#2 Arrival (2016)\"},{\"start\":199.00000099999997,\"title\":\"#1 Inception (2010)\"},{\"start\":256.3333349999999,\"title\":\"Outro\"}]}"
+          - case: "gemini-mustsee"
+            run_id: "46306840863"
+            artifact: "reliable-checkpoint-46306840863-1-0020"
+            speech: ""
+            sample_plan: "{\"intro_end\":20,\"chapters\":[]}"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install media readers only
+        run: |
+          python -m pip install --disable-pip-version-check -q 'Pillow>=11,<12'
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+          path: payload
+      - uses: actions/download-artifact@v4
+        if: matrix.speech != ''
+        continue-on-error: true
+        with:
+          name: ${{ matrix.speech }}
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+          path: payload/speech
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: runner-diagnostics-*
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+          path: payload/runner
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: audio-inspection-*
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+          path: payload/audio
+      - uses: actions/download-artifact@v4
+        if: contains(github.repository, 'gemni')
+        continue-on-error: true
+        with:
+          pattern: gemini-usage-*
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+          path: payload/usage
+      - name: Read existing reports and sample finished exports
+        env:
+          AUDIT_CASE: ${{ matrix.case }}
+          AUDIT_SAMPLE_PLAN: ${{ matrix.sample_plan }}
+        run: python scripts/inspect_existing_evidence.py
