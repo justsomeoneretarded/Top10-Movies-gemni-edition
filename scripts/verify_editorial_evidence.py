@@ -109,6 +109,44 @@ comparison_path = OUT/"decoder-comparison.jpg"
 comparison_sheet.save(comparison_path, quality=88)
 emit_image(comparison_path)
 report["decoder_comparison"] = comparisons
+# Focused OCR diagnostics: exact historical frames, no production or model calls.
+from movie_pipeline.window_review import scene_text, text_slate
+from PIL import ImageOps
+import numpy as np
+focus = []
+focus_sheet = Image.new("RGB", (960, 3*210), "#111217")
+focus_draw = ImageDraw.Draw(focus_sheet)
+for i, at in enumerate((11.6, 11.8, 12.0, 12.2, 12.4, 12.6)):
+    full = next(decode_window(video, at, .1, still=True))[1]
+    picture = full.crop((0, round(full.height*.12), full.width, round(full.height*.83)))
+    gray = np.asarray(picture.convert("L").resize((320, 176)), dtype=np.float32)
+    tiles = gray.reshape(11,16,20,16).transpose(0,2,1,3).reshape(-1,256)
+    txt = scene_text(picture)
+    row = {"at":at, "flat":float(np.mean(tiles.std(axis=1)<10)),
+           "contrast":float(np.percentile(gray,98)-np.percentile(gray,50)),
+           "scene_text":txt,"slate":text_slate(picture,txt),"variants":[]}
+    if at == 12:
+        import io
+        for tag, variant, psm in (
+            ("full11",picture,11),
+            ("inverted11",ImageOps.invert(ImageOps.autocontrast(picture.convert("L"))),11),
+            ("line7",full.crop((0, round(full.height*.28), full.width, round(full.height*.52))),7),
+            ("line6",full.crop((0, round(full.height*.28), full.width, round(full.height*.52))),6)):
+            buf=io.BytesIO()
+            ImageOps.invert(ImageOps.autocontrast(variant.convert("L"))).save(buf,format="PNG")
+            proc=subprocess.run(["tesseract","stdin","stdout","--psm",str(psm)],
+                input=buf.getvalue(),capture_output=True,timeout=3)
+            row["variants"].append({"variant":tag,"text":proc.stdout.decode(errors="ignore")})
+    thumb=full.copy()
+    thumb.thumbnail((475,180))
+    focus_sheet.paste(thumb,((i%2)*480,(i//2)*210+20))
+    focus_draw.text(((i%2)*480+5,(i//2)*210+3),str(at)+"s",fill="white")
+    focus.append(row)
+focus_path=OUT/"exact-card-diagnostics.jpg"
+focus_sheet.save(focus_path,quality=87)
+emit_image(focus_path)
+print("FOCUSED_OCR_REPORT "+json.dumps(focus),flush=True)
+
 
 report["window_review"] = selector.window_review
 report["ocr_samples"] = [{"at": stamp[1], "text": value["text"]} for stamp, value in getattr(selector, "_window_ocr", {}).items() if isinstance(value, dict) and value.get("text")]

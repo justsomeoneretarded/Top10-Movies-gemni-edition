@@ -1,7 +1,7 @@
 name: Observed production evidence
 on:
   push:
-    branches: ['fix/production-quality-20261130']
+    branches: ['diagnostics/ocr-window-20261130']
     paths:
       - '.github/workflows/editorial-evidence.yml'
       - 'scripts/verify_editorial_evidence.py'
