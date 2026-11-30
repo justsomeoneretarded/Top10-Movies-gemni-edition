@@ -13,6 +13,7 @@ const SECRET_KEY = /token|secret|password|passwd|cookie|api.?key|private.?key|au
 function redact(text, environment = process.env) {
   let result = String(text);
   for (const [name, value] of Object.entries(environment)) {
+    if (name.toUpperCase() === "TOKENIZERS_PARALLELISM") continue;
     if (SECRET_KEY.test(name) && value && value.length >= 4 && value.length <= 65536) {
       result = result.split(value).join('[REDACTED]');
     }

@@ -113,3 +113,13 @@ test('sequential jobs continue checkpoint numbering without crossing attempts or
   assert.equal(currentSequence(artifacts, '42', '3'), 0);
   assert.equal(currentSequence([], '42', '2'), 0);
 });
+
+test('a public tokenizer flag does not redact ordinary prose, while credentials remain masked', () => {
+  const prose = 'A false accusation becomes a true story. private-credential-value';
+  for (const setting of ['true','false']) {
+    const result = redact(prose, { TOKENIZERS_PARALLELISM: setting,
+      API_KEY: 'private-credential-value' });
+    assert.equal(result, 'A false accusation becomes a true story. [REDACTED]');
+  }
+  assert.equal(redact('false', { ACCESS_TOKEN: 'false' }), '[REDACTED]');
+});

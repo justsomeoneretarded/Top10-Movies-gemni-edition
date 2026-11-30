@@ -189,3 +189,22 @@ def test_story_artifact_does_not_copy_even_verified_cached_audio(prepared, tmp_p
     manifest = handoff.create_archive(workspace, tmp_path/"story.tar.gz")
     assert not any(row["path"].endswith(".wav") for row in manifest["files"])
     assert manifest["skipped"]["audio_not_requested"] >= 1
+
+
+@pytest.mark.parametrize("setting", ["true", "false"])
+def test_public_tokenizer_flag_does_not_rewrite_narration_in_the_handoff(
+        prepared, tmp_path, monkeypatch, setting):
+    workspace, work = prepared
+    monkeypatch.setenv("TOKENIZERS_PARALLELISM", setting)
+    monkeypatch.setenv("AN_API_KEY", "private-credential-value")
+    script = json.loads((work/"script.json").read_text())
+    script["sections"][1]["paragraphs"][1] = "A false accusation becomes a true story."
+    (work/"script.json").write_text(json.dumps(script))
+    handoff.mark_ready(work, scene_titles=["Example"])
+    archive = tmp_path/"story.tar.gz"
+    handoff.create_archive(workspace, archive)
+    destination = tmp_path/"restored"
+    handoff.restore_archive(destination, archive)
+    result = json.loads((destination/"work"/"jobs"/work.name/"script.json").read_text())
+    assert result["sections"][1]["paragraphs"][1] == "A false accusation becomes a true story."
+    assert checkpoints.redact("private-credential-value") == "[REDACTED]"
