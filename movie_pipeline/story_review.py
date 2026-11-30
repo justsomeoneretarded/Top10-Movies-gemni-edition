@@ -159,7 +159,7 @@ def review_script(writer, title, brief, films, script, *, allow_model=True):
                 "for about eight seconds as guidance, never padding. Otherwise return empty opening arrays. "
                 f"Title: {title}. Brief: {brief}. Opening: {json.dumps(opening, ensure_ascii=False)}. "
                 "Entries: "+json.dumps(entries, ensure_ascii=False),
-                schema, temperature=.15, num_ctx=24576,
+                schema, temperature=.15, num_ctx=16384,
                 num_predict=min(6200, max(1800, len(entries)*650)))
         if not isinstance(data, dict) or not isinstance(data.get("reviews"), list):
             raise ValueError("Malformed final story review")

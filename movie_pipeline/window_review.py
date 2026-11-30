@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import time
 
-from PIL import Image
+from PIL import Image, ImageOps
 from .core import PipelineError
 
 SAMPLE_STEP = .4
@@ -69,11 +69,41 @@ def text_slate(picture, text):
     tiles = gray.reshape(11, 16, 20, 16).transpose(0, 2, 1, 3).reshape(-1, 256)
     flat_tiles = float(np.mean(tiles.std(axis=1) < 10))
     edges = float(np.mean(np.abs(cv2.Laplacian(gray, cv2.CV_32F)) > 18))
-    return flat_tiles > .72 and edges < .12
+    return flat_tiles > .60 and edges < .12
+
+
+
+def scene_text(picture):
+    """Sparse-text fallback for graphic slates the normal paragraph mode misses."""
+    import numpy as np
+    from .shots import frame_text
+    text = frame_text(picture)
+    if len(re.findall(r"[A-Za-z]", text)) >= 5:
+        return text
+    gray = np.asarray(picture.convert("L").resize((320, 176)), dtype=np.float32)
+    tiles = gray.reshape(11, 16, 20, 16).transpose(0, 2, 1, 3).reshape(-1, 256)
+    if (float(np.mean(tiles.std(axis=1) < 10)) < .55 or
+            float(np.percentile(gray, 98)-np.percentile(gray, 50)) < 35):
+        return text
+    command = shutil.which("tesseract")
+    if not command:
+        return text
+    prepared = ImageOps.autocontrast(picture.convert("L"))
+    if float(gray.mean()) < 127:
+        prepared = ImageOps.invert(prepared)
+    buffer = BytesIO()
+    prepared.save(buffer, format="PNG")
+    try:
+        result = subprocess.run([command, "stdin", "stdout", "--psm", "11"],
+                                input=buffer.getvalue(), capture_output=True, check=False, timeout=2)
+        alternative = result.stdout.decode("utf-8", errors="ignore")[:4000] if result.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        alternative = ""
+    return alternative if len(re.findall(r"[A-Za-z]", alternative)) > len(re.findall(r"[A-Za-z]", text)) else text
 
 
 def clean_window(selector, path, start, seconds, *, still=False):
-    from .shots import frame_text, text_card_kind, matches_title_card
+    from .shots import text_card_kind, matches_title_card
     path = Path(path)
     start, seconds = float(start), float(seconds)
     if not all(math.isfinite(x) for x in (start, seconds)) or start < 0 or seconds <= 0:
@@ -83,13 +113,7 @@ def clean_window(selector, path, start, seconds, *, still=False):
         report = {"decoder": "ffmpeg_selected_interval", "checked_windows": 0,
                   "partial_windows": 0, "rejected_windows": [], "unavailable_windows": 0}
         selector.window_review = report
-    if not shutil.which("tesseract"):
-        report["unavailable_windows"] += 1
-        return True
     budget = getattr(selector, "_window_review_seconds", 0.0)
-    if budget >= REVIEW_SECONDS:
-        report["unavailable_windows"] += 1
-        return True
     cache = getattr(selector, "_window_ocr", None)
     if not isinstance(cache, dict):
         cache = {}
@@ -107,6 +131,20 @@ def clean_window(selector, path, start, seconds, *, still=False):
     window_key = (str(path), identity, round(start, 3), round(seconds, 3), bool(still))
     if window_key in results:
         return results[window_key]
+    bad_frames = getattr(selector, "_window_bad_frames", None)
+    if not isinstance(bad_frames, dict):
+        bad_frames = {}
+        selector._window_bad_frames = bad_frames
+    source_key = (str(path), identity)
+    if any(start <= point < start+(min(seconds, .04) if still else seconds)
+           for point in bad_frames.get(source_key, [])):
+        results[window_key] = False
+        report["known_card_blocks"] = report.get("known_card_blocks", 0)+1
+        return False
+    # A spent optional budget cannot erase previously established negative evidence.
+    if not shutil.which("tesseract") or budget >= REVIEW_SECONDS:
+        report["unavailable_windows"] += 1
+        return True
     def stamp(point):
         return (str(path), round(float(point), 2), identity)
     cached = all(stamp(point) in cache for point in points)
@@ -123,7 +161,7 @@ def clean_window(selector, path, start, seconds, *, still=False):
                     continue
                 # Ignore small corner branding and bottom subtitle bands.
                 picture = picture.crop((0, round(picture.height*.12), picture.width, round(picture.height*.83)))
-                text = frame_text(picture)
+                text = scene_text(picture)
                 cache[mark] = {"text": text, "slate": text_slate(picture, text)}
             saved = cache[mark]
             if not isinstance(saved, dict):
@@ -145,6 +183,7 @@ def clean_window(selector, path, start, seconds, *, still=False):
                 report["rejected_windows"].append({"source": str(path), "start": start,
                                                     "seconds": seconds, "at": round(float(point), 3),
                                                     "kind": kind, "text": text[:240]})
+                bad_frames.setdefault(source_key, []).append(float(point))
                 results[window_key] = False
                 return False
     except (PipelineError, OSError, RuntimeError, ValueError, TypeError, AttributeError,

@@ -370,3 +370,32 @@ def test_selected_interval_decoder_reads_real_frames_and_short_intervals(isolate
         assert blue > red+150 and blue > green+150
     short = list(isolated_window_frames(source, .2, .1))
     assert len(short) == 1
+
+
+def test_known_bad_frame_stays_blocked_after_optional_budget_expires(monkeypatch):
+    monkeypatch.setattr("movie_pipeline.window_review.shutil.which", lambda command: "/usr/bin/tesseract")
+    monkeypatch.setattr(shots, "get_frame", lambda *args: Image.new("RGB", (640, 360), "#101827"))
+    read = Mock(return_value='"EXTRAORDINARY"')
+    monkeypatch.setattr(shots, "frame_text", read)
+    selector = SimpleNamespace(titles={})
+    assert clean_window(selector, Path("source.mp4"), 2, 4) is False
+    calls = read.call_count
+    selector._window_review_seconds = 100
+    assert clean_window(selector, Path("source.mp4"), 2, 4) is False
+    assert clean_window(selector, Path("source.mp4"), 1, 6) is False
+    assert read.call_count == calls
+    assert selector.window_review["known_card_blocks"] == 1
+
+
+def test_sparse_graphic_ocr_falls_back_when_paragraph_mode_returns_no_words(monkeypatch):
+    from movie_pipeline import window_review
+    from PIL import ImageFont
+    picture = Image.new("RGB", (960, 540), "#102037")
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 96)
+    ImageDraw.Draw(picture).text((100, 150), "EXTRAORDINARY", font=font, fill="white")
+    monkeypatch.setattr(shots, "frame_text", lambda *args: "")
+    monkeypatch.setattr(window_review.shutil, "which", lambda *args: "/usr/bin/tesseract")
+    run = Mock(return_value=SimpleNamespace(returncode=0, stdout=b"EXTRAORDINARY\n"))
+    monkeypatch.setattr(window_review.subprocess, "run", run)
+    assert "EXTRAORDINARY" in window_review.scene_text(picture)
+    assert run.call_args.args[0][-2:] == ["--psm", "11"]
