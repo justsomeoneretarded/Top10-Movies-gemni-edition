@@ -57,6 +57,17 @@ def ai_configuration() -> dict:
     return configuration
 
 
+
+def ai_cache_configuration() -> dict:
+    configuration = ai_configuration()
+    if os.getenv("STORY_PHASED_RUN", "").lower() == "true":
+        # Bind the selected Gemini workflow, configured models/free policy and
+        # voice fingerprints; a transient provider fallback must not move the
+        # same reviewed input into another work directory on the next runner.
+        configuration = {**configuration, "backend": "gemini-story-stages-v1"}
+    return configuration
+
+
 def write_ai_report(output: Path, films: list[dict], *, voice_route: dict | None = None):
     """Keep actual cloud/fallback events and research provenance with the deliverable."""
     from collections import Counter
@@ -324,7 +335,7 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
     reference = voice_reference(narrator, Path(os.getenv("VOICE_DIR", "assets/voices")))
     # Include the resolver policy and writing model so stale identities/scripts are not reused.
     script_model = os.getenv("SCRIPT_MODEL", "gemma4:12b")
-    run_key = key("pipeline-v23-quality-repairs", os.getenv("NARRATION_SPEED", "1.2"), title, brief, movies, content_type, narrator, script_model, ai_configuration(), vars(spec), selected_tts_model(), key(reference.read_bytes().hex()))
+    run_key = key("pipeline-v23-quality-repairs-evidence-v2", os.getenv("NARRATION_SPEED", "1.2"), title, brief, movies, content_type, narrator, script_model, ai_cache_configuration(), vars(spec), selected_tts_model(), key(reference.read_bytes().hex()))
     work = work / run_key
     work.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
@@ -350,7 +361,7 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
                            work=work, research=research, films=films)
 
 
-def produce(title: str, brief: str, movies: str, work: Path, output: Path):
+def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, story_only=False):
     started = time.time()
     from .audio_review import verify_export_audio
     from .availability import enrich_availability
@@ -401,6 +412,10 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     from .voice import Narrator, captions
 
     ctx = setup_run(title, brief, movies, work, output, started)
+    story_ready = os.getenv("STORY_HANDOFF_REQUIRED", "").lower() == "true"
+    if story_ready:
+        from scripts.story_handoff import validate_ready
+        story_receipt = validate_ready(ctx.work)
     from .thumbnail_studio import detect_genre
     from .editorial_policy import explicit_genre
     genre = explicit_genre(title, brief)
@@ -553,6 +568,12 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     # Gemini's scene maps, verified against each file's real cuts, are ready BEFORE the script is
     # written: the writer sees what the footage can show, and the edit plan uses the same scenes.
     gemini_report = gemini_editing.edit_report(films, pools, scene_maps)
+    if story_ready:
+        gemini_report["script_context"] = "reviewed_story_handoff"
+        context_titles = set(story_receipt.get("scene_context_titles", []))
+        for row in gemini_report.get("titles", []):
+            row["script_saw_scenes"] = row.get("title") in context_titles
+        gemini_report["script_context_note"] = "Writing context came from preparation; the final source pool and timings are revalidated here."
     save_json(work / "gemini-edit-report.json", gemini_report)
     save_json(output / "gemini-edit-report.json", gemini_report)
     if not _gemini.enabled():
@@ -573,7 +594,10 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     print(f"Script model: {writer.model}", flush=True)
     script_path = work / "script.json"
     script = json.loads(script_path.read_text()) if script_path.exists() else writer.write(title, brief, films, word_scale=_speed_words(), target_seconds=spec.target, trailer_seconds=expected_breaks, automatic=spec.automatic)
-    script = writer.refresh_editorial(title, brief, films, script, automatic=spec.automatic)
+    if not story_ready:
+        script = writer.refresh_editorial(title, brief, films, script, automatic=spec.automatic)
+    else:
+        print("Using the exact reviewed story handed off by preparation.", flush=True)
     refresh_availability(script, films)
     from .rank_intro import prepare_rank_intros
     script = prepare_rank_intros(script, films)
@@ -587,6 +611,12 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     notice("Script", f"Model {writer.model}. Title: {script['package'].get('title')}. "
            f"Angle: {script['package'].get('episode_plan', {}).get('angle', '-')}. Intro: {intro_preview} "
            f"First review: {first_review[:900]} Elapsed {(time.time()-started)/60:.0f} min.")
+
+    if story_only:
+        from scripts.story_handoff import mark_ready
+        mark_ready(work, scene_titles=[film["title"] for film in films if film.get("available_scenes")])
+        notice("Story preparation", "Accepted-footage review and the complete reviewed script are ready for narration and editing.")
+        return
 
     # Check the short intermission before spending an hour on full narration.
     # The same verifier then covers every hook, review, availability line and outro.
@@ -1269,9 +1299,10 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
                         if cue["start"] >= native_clip["start"] and cue["end"] <= native_clip["start"]+seconds:
                             all_cues.append({"start": offset+cue["start"]-native_clip["start"],
                                              "end": offset+cue["end"]-native_clip["start"], "text": cue["text"]})
-                    timeline.append({"start": offset, "duration": seconds, "type": "trailer-audio",
+                    timeline.append({"start": offset, "duration": seconds,
+                                     "type": "visual-scene" if native_clip.get("muted") else "trailer-audio",
                                      "film": film["title"], "source_start": native_clip["start"],
-                                     "source": native_clip["source"], "native_verified": True, "separated": False})
+                                     "source": native_clip["source"], "native_verified": bool(native_clip.get("native_verified")), "separated": False})
                     if native_sound:
                         # The scene's sound rises under the narrator's last words (J-cut) ...
                         try:
@@ -1397,6 +1428,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
         offset += seconds
     except (PipelineError, OSError, StopIteration, KeyError, ValueError) as exc:
         print(f"End screen skipped ({type(exc).__name__}); the final hold remains.", flush=True)
+    save_json(output / "selected-window-review.json", getattr(selector, "window_review", {"status": "not_available"}))
     del selector
     gc.collect()
     from .quality_repair import inspect_visual_export, repair_visual_parts
@@ -1517,6 +1549,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
                            visual_repairs=visual_repairs)
     from .editorial_quality import write_editorial_report
     write_editorial_report(output, work, films, script, timeline, speed=speed)
+    save_json(output / "story-review.json", script.get("package", {}).get("story_review", {"status": "not_available"}))
     for part in parts:
         part.unlink(missing_ok=True)
     validate_package(output, spec=spec)
@@ -1646,10 +1679,10 @@ def main():
     parser.add_argument("--movies", default=os.getenv("MOVIE_LIST", ""))
     parser.add_argument("--work", type=Path, default=Path("work/jobs"))
     parser.add_argument("--output", type=Path, default=Path("output"))
-    parser.add_argument("--stage", choices=["produce", "prepare", "plan", "script", "footage"], default=os.getenv("PIPELINE_STAGE", "produce"))
+    parser.add_argument("--stage", choices=["produce", "story", "prepare", "plan", "script", "footage"], default=os.getenv("PIPELINE_STAGE", "produce"))
     parser.add_argument("--part", default=os.getenv("PIPELINE_PART", ""))
     args = parser.parse_args()
-    if args.stage != "produce":
+    if args.stage not in {"produce", "story"}:
         try:
             warm(args.stage, args.part, args.title, args.brief, args.movies, args.work, args.output)
         except Exception as exc:  # noqa: BLE001 -- warm-up jobs are optional; produce does any missing work
@@ -1657,7 +1690,10 @@ def main():
             return 1
         return 0
     try:
-        produce(args.title, args.brief, args.movies, args.work, args.output)
+        if args.stage == "story":
+            produce(args.title, args.brief, args.movies, args.work, args.output, story_only=True)
+        else:
+            produce(args.title, args.brief, args.movies, args.work, args.output)
     except Exception as exc:  # noqa: BLE001 -- CLI boundary reports failure without uploading partial output.
         # Failed runs must never upload an apparently finished partial package.
         if args.output.exists():

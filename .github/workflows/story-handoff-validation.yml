@@ -1,0 +1,130 @@
+name: Story handoff validation
+on:
+  push:
+    branches: [fix/gemini-stage-timeout-20261130]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: story-handoff-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  prepare-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      last_sequence: ${{ steps.sequence.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install small inspection dependencies
+        run: |
+          python -m pip install requests Pillow
+          npm install --prefix .github/actions/resilient-production --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock
+          node --test .github/actions/resilient-production/index.test.cjs
+      - name: Verify the actual resource boundary
+        run: python -m scripts.reliability_smoke guard
+      - name: Create the reviewed-script fixture
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts.story_handoff import mark_ready
+          work = Path("work/jobs") / ("b"*20)
+          work.mkdir(parents=True)
+          script = {"package": {"title": "Handoff fixture"}, "sections": [
+              {"kind": "intro", "paragraphs": ["A driver follows a stolen van."]}]}
+          (work/"script.json").write_text(json.dumps(script))
+          mark_ready(work)
+          PY
+      - name: Upload real periodic checkpoints in the first job
+        uses: ./.github/actions/resilient-production
+        with:
+          checkpoint-interval-seconds: '2'
+          command-json: '["python3","-c","import time; print(\"First checkpoint job\", flush=True); time.sleep(4)"]'
+      - name: Package the reviewed script
+        run: python -m scripts.story_handoff create --archive story-handoff.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: story-handoff-fixture
+          path: story-handoff.tar.gz
+          retention-days: 1
+      - id: sequence
+        uses: actions/github-script@v7
+        with:
+          result-encoding: string
+          script: |
+            const {currentSequence} = require(process.env.GITHUB_WORKSPACE+'/.github/actions/resilient-production/index.cjs');
+            const response = await github.rest.actions.listWorkflowRunArtifacts({...context.repo, run_id:context.runId});
+            const value = currentSequence(response.data.artifacts, context.runId, process.env.GITHUB_RUN_ATTEMPT);
+            if (value < 2) throw Error('Periodic uploads missing');
+            return value;
+  restore-fixture:
+    needs: prepare-fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      last_sequence: ${{ steps.sequence.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          python -m pip install requests Pillow
+          npm install --prefix .github/actions/resilient-production --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock
+      - uses: actions/download-artifact@v4
+        with:
+          name: story-handoff-fixture
+          path: handoff
+      - name: Restore the handoff in a different runner
+        run: |
+          python -m scripts.story_handoff restore --archive handoff/story-handoff.tar.gz
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts.story_handoff import validate_ready
+          work = Path("work/jobs") / ("b"*20)
+          validate_ready(work)
+          assert json.loads((work/"script.json").read_text())["sections"][0]["paragraphs"] == ["A driver follows a stolen van."]
+          print("CROSS_JOB_STORY_HANDOFF passed")
+          PY
+      - name: Continue real checkpoint numbering in the second job
+        uses: ./.github/actions/resilient-production
+        with:
+          checkpoint-interval-seconds: '2'
+          command-json: '["python3","-c","import time; print(\"Second checkpoint job\", flush=True); time.sleep(4)"]'
+      - id: sequence
+        uses: actions/github-script@v7
+        env:
+          PREVIOUS_SEQUENCE: ${{ needs.prepare-fixture.outputs.last_sequence }}
+        with:
+          result-encoding: string
+          script: |
+            const {currentSequence,parseName} = require(process.env.GITHUB_WORKSPACE+'/.github/actions/resilient-production/index.cjs');
+            let value = 0, checkpoints = [], sequences = [];
+            // Artifact deletion can finish before the REST index reflects it.
+            // Poll metadata briefly; keep the exact newest-two requirement.
+            for (let attempt=0; attempt<6; attempt++) {
+              const response = await github.rest.actions.listWorkflowRunArtifacts({...context.repo, run_id:context.runId});
+              value = currentSequence(response.data.artifacts, context.runId, process.env.GITHUB_RUN_ATTEMPT);
+              checkpoints = response.data.artifacts.filter(a=>a.name.startsWith('reliable-checkpoint-'+context.runId+'-'));
+              sequences = checkpoints.map(a=>parseName(a.name,context.runId)).filter(Boolean).map(a=>a.sequence).sort((a,b)=>a-b);
+              if (value > Number(process.env.PREVIOUS_SEQUENCE) && checkpoints.length === 2 &&
+                  sequences[0] === value-1 && sequences[1] === value) break;
+              if (attempt < 5) await new Promise(resolve=>setTimeout(resolve,3000));
+            }
+            if (value <= Number(process.env.PREVIOUS_SEQUENCE)) throw Error('Checkpoint sequence did not continue');
+            if (checkpoints.length !== 2 || sequences[0] !== value-1 || sequences[1] !== value) {
+              throw Error('Newest-two retention changed: '+checkpoints.map(a=>a.name).join(','));
+            }
+            console.log('CROSS_JOB_CHECKPOINT_SEQUENCE passed; newest two retained');
+            return value;

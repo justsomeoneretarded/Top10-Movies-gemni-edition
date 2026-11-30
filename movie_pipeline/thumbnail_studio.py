@@ -818,11 +818,11 @@ def phone_check(image: Image.Image) -> float:
     return float(gray.std())
 
 
-def finish(image: Image.Image, grade: str = "blockbuster") -> Image.Image:
-    graded = genre_grade(image, grade)
+def finish(image: Image.Image, grade: str = "blockbuster", *, strength: float = 1.0) -> Image.Image:
+    graded = genre_grade(image, grade, strength=strength)
     # Dark genres are meant to be dark, but still need punch at phone size.
     if phone_check(graded) < (36 if grade == "horror" else 42):
-        graded = genre_grade(image, grade, strength=1.6)
+        graded = genre_grade(image, grade, strength=1.6 if strength == 1.0 else .85)
     return graded
 
 
@@ -887,7 +887,14 @@ def _candidate_readability(candidate: Candidate) -> float:
     face = 1.1 if good_face(candidate) else .45 if candidate.face is not None else 0
     contrast = min(phone_check(candidate.image) / 55, 1.3)
     sharpness = min(frame_sharpness(candidate.image) / 350, 1.0)
-    return max(-2, min(12, candidate.score)) / 3 + face + contrast + sharpness * .45
+    genre = max(0.0, min(1.0, candidate.genre_fit))
+    # A face or event must read at phone size. Avoid rewarding empty poster space.
+    area = 0.0
+    if candidate.face is not None:
+        x, y, w, h = candidate.face
+        area = w*h/max(1, candidate.image.width*candidate.image.height)
+    tiny_face = max(0, .025-area)*28 if candidate.face is not None else 0
+    return max(-2, min(12, candidate.score)) / 3 + face + contrast + sharpness * .45 + genre*2 - tiny_face
 
 
 def _same_source(a, b):
@@ -928,7 +935,7 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
         try:
             repeats = sum(_same_source(candidate, old) for old in used)
             film_use = sum(candidate.film == old.film for old in used)
-            rank_values[id(candidate)] = _candidate_readability(candidate) - repeats * 3.2 - film_use * .35
+            rank_values[id(candidate)] = _candidate_readability(candidate) - repeats * 2.0 - film_use * .35
         except (OSError, ValueError, RuntimeError, cv2.error):
             rank_values[id(candidate)] = -10.0
             metric_failures += 1
@@ -938,7 +945,9 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
     from .thumbnail_checks import blank_patch_fraction
     clean_pool = [c for c in pool if blank_patch_fraction(c.image) < .08] or pool
     fresh = [c for c in clean_pool if not any(_same_source(c,old) for old in used)]
-    leads = sorted(fresh or clean_pool, key=rank, reverse=True)[:4]
+    # A low-detail poster should not win merely because it is unused.
+    # Compare a wider but still bounded pool, including alternate pairings.
+    leads = sorted(clean_pool, key=rank, reverse=True)[:6]
     best = None
     attempts = 0
     failures = 0
@@ -946,20 +955,22 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
     for lead in leads:
         others = sorted((c for c in pool if c.film != lead.film
                          and not _same_picture(c.image, lead.image)), key=rank, reverse=True)
-        combinations = [[lead, other] for other in others[:2]] if paired and others else [[lead]]
+        combinations = [[lead]]
+        if others:
+            combinations += [[lead, other] for other in others[:2 if paired else 1]]
         for chosen in combinations:
             variants = ((.43, .5), (.49, .40 if number % 2 else .60)) if len(chosen) == 1 else ((.42, .5),)
             for face_height, face_x in variants:
                 attempts += 1
                 try:
                     if len(chosen) > 1:
-                        canvas = panels(chosen, profile["divider"],protect_group=True)
+                        canvas = panels(chosen, profile["divider"],protect_group=False)
                         panel_width = round(WIDTH / len(chosen)) + 180
                         retention = min(_crop_retention(c, .42, .5, panel_width, HEIGHT) for c in chosen)
                     else:
-                        canvas = face_crop(lead, face_height=face_height, face_x=face_x,protect_group=True)
+                        canvas = face_crop(lead, face_height=face_height, face_x=face_x,protect_group=False)
                         retention = _crop_retention(lead, face_height, face_x)
-                    canvas = finish(canvas, grade)
+                    canvas = finish(canvas, grade, strength=.65)
                     score, metrics = _composition_score(canvas, chosen, used, previous, retention=retention)
                     if initial_score is None:
                         initial_score = score
@@ -970,7 +981,7 @@ def _alternative_design(pool: list[Candidate], used: list[Candidate],
     if best is None:
         # Preserve delivery when optional composition assessment is unavailable.
         lead = leads[0]
-        canvas = finish(face_crop(lead, face_height=.43, face_x=.5,protect_group=True), grade)
+        canvas = finish(face_crop(lead, face_height=.43, face_x=.5,protect_group=False), grade, strength=.65)
         return canvas, [lead], {"status": "fallback", "attempts": attempts,
                                "failed_variants": failures, "metric_failures": metric_failures,
                                "reason": "optional_local_assessment_unavailable"}
@@ -1017,7 +1028,9 @@ def build(films: list[dict], trailers: list[Path], shot_sets: list[list[dict]], 
         ImageDraw.Draw(image).rectangle((2,2,image.width-3,image.height-3), outline=accent, width=5)
         save(image, output / f"thumbnail-{number:02}.jpg")
         rendered_images.append(image.copy())
-        report.append({"file": f"thumbnail-{number:02}.jpg", "style": style,
+        # Explicitly expose duplicate designs instead of calling ten files ten strong choices.
+        duplicate_of = [index+1 for index, prior in enumerate(rendered_images[:-1]) if _same_picture(image, prior)]
+        report.append({"file": f"thumbnail-{number:02}.jpg", "style": style, "near_duplicate_of": duplicate_of,
                        "films": [films[c.film]["title"] for c in chosen], "sources": [c.source for c in chosen],
                        "faces": [c.notes.get("face_quality") for c in chosen],
                        "source_records": [{k:v for k,v in c.notes.items() if k != "hash"} for c in chosen], **extra})
@@ -1067,6 +1080,11 @@ def build(films: list[dict], trailers: list[Path], shot_sets: list[list[dict]], 
     # 6-10: only independently downloaded photos or verified publicity stills.
     from .image_discovery import gather_photos
     photos, provenance = gather_photos(films, work / "image-search")
+    # Independent images need the same content/genre review as trailer frames.
+    # This uses the existing free/local path and its 90-second budget, not a new service.
+    photo_rated = rate_with_vision(photos, limit=6, profile=profile) if photos else 0
+    rated += photo_rated
+    photos = [c for c in photos if not c.notes.get("logo")] or photos
     photo_used = []
     # Diversity considers sources already shown in 1–5 too. A repeated source is
     # permitted when the verified pool is small, but exact repeated designs lose.

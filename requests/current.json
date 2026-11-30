@@ -7,7 +7,10 @@
   "tts_model": "original",
   "duration_minutes": "Auto",
   "try_4k": true,
-  "request_id": "five-watchlists-20261129T202728Z-5",
-  "batch_id": "five-watchlists-20261129T202728Z",
-  "input_set": 5
+  "request_id": "recovered-watchlists-20261130161004Z-Top10-Movies-gemni-edition",
+  "batch_id": "recovered-watchlists-20261130161004Z",
+  "input_set": 5,
+  "previous_batch_id": "five-watchlists-20261129T202728Z",
+  "restart_of_run": 46306840863,
+  "validated_code_commit": "54be9e8114f14c4d41bb3bf71c750082a7defd40"
 }

@@ -75,6 +75,8 @@ def assert_rank_introduction_sequence(events, chapters, cues, speed, count):
     (2,"false",2160,(1920,1080),"cta-joke-fallback","Movies","Warguy"),
     (2,"false",2160,(1920,1080),"intro-partial","Movies","Warguy"),
     (2,"false",2160,(1920,1080),"initial-speaker-error","Movies","Warguy"),
+    (2,"false",2160,(1920,1080),"story-only","Movies","Warguy"),
+    (2,"false",2160,(1920,1080),"story-roundtrip","Movies","Warguy"),
     (2,"false",2160,(1920,1080),"final-audio-rejected","Movies","Warguy"),
     (2,"false",2160,(1920,1080),"final-audio-error","Movies","Warguy"),
     (2,"false",2160,(1920,1080),"title-cards","Movies","Warguy"),
@@ -559,6 +561,32 @@ def test_produce_keeps_cta_between_reviews_and_retimes_metadata(monkeypatch, tmp
         assert 'Complete:' not in capsys.readouterr().out
         cli.validate_package.assert_not_called()
         return
+    if extra_mode in {"story-only", "story-roundtrip"}:
+        edits = []
+        original_edit = FakeWriter.refresh_editorial
+        def tracked_edit(self, *args, **kwargs):
+            edits.append(True)
+            return original_edit(self, *args, **kwargs)
+        monkeypatch.setattr(FakeWriter, "refresh_editorial", tracked_edit)
+        monkeypatch.setenv("STORY_PHASED_RUN", "true")
+        cli.produce(*arguments, story_only=True)
+        from scripts.story_handoff import validate_ready
+        story = next(tmp_path.rglob("story-stage.json"))
+        receipt = validate_ready(story.parent)
+        assert receipt["job_key"] == story.parent.name
+        assert records["editorial_refreshed"] is True
+        assert records["extra_attempts"] == count*4
+        assert not records.get("speech_calls")
+        assert not records.get("parts")
+        if extra_mode == "story-roundtrip":
+            monkeypatch.setenv("STORY_HANDOFF_REQUIRED", "true")
+            cli.produce(*arguments)
+            assert records["writes"] == 1
+            assert len(edits) == 1
+            assert records["export_audio_review"]
+            assert records["parts"]
+        return
+
     cli.produce(*arguments)
     if extra_mode in {"promoted-index-fails", "stale-preview-after-opening-failure"}:
         timeline_path = next((tmp_path / "jobs").glob("*/timeline.json"))
