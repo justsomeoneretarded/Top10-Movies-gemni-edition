@@ -86,7 +86,30 @@ if not shutil.which("tesseract"):
     raise RuntimeError("Actual interval OCR check requires Tesseract")
 selector = SimpleNamespace(titles={})
 for start in (2.5, 7.5, 12.5, 17.5, 22.5, 27.5, 32.5, 37.5, 42.5):
-    clean_window(selector, small, start, 5)
+    clean_window(selector, video, start, 5)
+# Compare point extraction on original bytes and the re-encoded inspection copy.
+# These are diagnostics only; production checks now use the renderer's FFmpeg seek.
+from movie_pipeline.window_review import decode_window
+comparisons = []
+comparison_sheet = Image.new("RGB", (960, 225), "#111217")
+comparison_draw = ImageDraw.Draw(comparison_sheet)
+for index, (name, source, renderer) in enumerate((
+        ("source / FFmpeg", video, True), ("inspection copy / FFmpeg", small, True),
+        ("inspection copy / OpenCV", small, False))):
+    picture = (next(decode_window(source, 12, .1, still=True))[1] if renderer
+               else shots.get_frame(source, 12))
+    picture = picture.convert("RGB")
+    comparisons.append({"reader": name, "at": 12,
+                        "ocr": shots.frame_text(picture.crop((0, round(picture.height*.12),
+                                                            picture.width, round(picture.height*.83))))})
+    picture.thumbnail((320, 180))
+    comparison_sheet.paste(picture, (index*320, 20))
+    comparison_draw.text((index*320+4, 4), name, fill="white")
+comparison_path = OUT/"decoder-comparison.jpg"
+comparison_sheet.save(comparison_path, quality=88)
+emit_image(comparison_path)
+report["decoder_comparison"] = comparisons
+
 report["window_review"] = selector.window_review
 report["ocr_samples"] = [{"at": stamp[1], "text": value["text"]} for stamp, value in getattr(selector, "_window_ocr", {}).items() if isinstance(value, dict) and value.get("text")]
 # Successful OCR of a known prior mistake demonstrates real-media coverage.
@@ -97,7 +120,7 @@ print("QUALITY_WINDOW_REJECTIONS " + json.dumps(found), flush=True)
 sheet = Image.new("RGB", (960, max(1, len(found))*205), "#111217")
 draw = ImageDraw.Draw(sheet)
 for i, row in enumerate(found):
-    frame = shots.get_frame(small, row["at"])
+    frame = next(decode_window(video, row["at"], .1, still=True))[1]
     frame.thumbnail((355, 190))
     sheet.paste(frame, (0, i*205))
     draw.text((365, i*205+15), f'{row["at"]:.2f}s: {row["kind"]}', fill="white")

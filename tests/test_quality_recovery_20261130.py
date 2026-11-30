@@ -15,6 +15,18 @@ from movie_pipeline import shots, previews, moments, thumbnail_studio as studio
 from movie_pipeline.window_review import clean_window
 
 
+@pytest.fixture(autouse=True)
+def isolated_window_frames(monkeypatch):
+    """Deterministic pictures for policy tests; one separate test uses real FFmpeg."""
+    from movie_pipeline import window_review
+    actual_decoder = window_review.decode_window
+    def fixture_decoder(path, start, seconds, still=False):
+        for point in window_review.sample_points(start, seconds, still):
+            yield point, shots.get_frame(path, point)
+    monkeypatch.setattr(window_review, "decode_window", fixture_decoder)
+    return actual_decoder
+
+
 @pytest.mark.parametrize("title", ["Reacher", "Adolescence", "Dr. Strangelove", "The Night Manager",
                                    "1917", "A Clockwork Orange"])
 def test_asr_number_label_formatting_keeps_the_exact_rank_and_title(title):
@@ -314,3 +326,47 @@ def test_an_unavailable_prior_edit_does_not_consume_a_second_model_stage():
     result = review_script(writer, "One show", "", evidence(), episode(), allow_model=False)
     writer.ask.assert_not_called()
     assert result["package"]["story_review"]["status"] == "prior_episode_edit_unavailable"
+
+
+def test_final_story_pass_can_replace_an_abstract_hook_with_an_evidence_backed_setup():
+    draft = episode()
+    draft["sections"][0]["paragraphs"] = ["These stories challenge the nature of existence."]
+    opening = ["Jake owns a restaurant. His brother returns with debts."]
+    writer = SimpleNamespace(model="test", cache_dir=None, ask=Mock(return_value={
+        "reviews": [], "opening": {"paragraphs": opening,
+                                  "source_quotes": ["Jake owns a restaurant. His brother Vince returns with debts."]}}))
+    result = review_script(writer, "One crime story", "", evidence(), draft)
+    assert result["sections"][0]["paragraphs"] == opening
+    assert result["package"]["story_review"]["opening_revision"]["adopted"]
+    assert "Also review the opening" in writer.ask.call_args.args[0]
+    writer.ask.reset_mock()
+    assert review_script(writer, "One crime story", "", evidence(), result) == result
+    writer.ask.assert_not_called()
+
+
+def test_unsourced_hook_revision_retains_the_complete_original_hook():
+    draft = episode()
+    draft["sections"][0]["paragraphs"] = ["One story about a family business in trouble."]
+    writer = SimpleNamespace(model="test", cache_dir=None, ask=Mock(return_value={
+        "reviews": [], "opening": {"paragraphs": ["A spaceship lands in the restaurant."],
+                                  "source_quotes": ["Invented spaceship attack."]}}))
+    result = review_script(writer, "One crime story", "", evidence(), draft)
+    assert result["sections"][0]["paragraphs"] == draft["sections"][0]["paragraphs"]
+    assert not result["package"]["story_review"]["opening_revision"]["adopted"]
+
+
+def test_selected_interval_decoder_reads_real_frames_and_short_intervals(isolated_window_frames, tmp_path):
+    import subprocess
+    source = tmp_path/"blue.mp4"
+    subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30",
+                    "-t", "2", "-c:v", "libx264", "-threads", "1", str(source)],
+                   check=True, timeout=20)
+    frames = list(isolated_window_frames(source, .2, 1.2))
+    assert len(frames) == 3
+    assert [p for p, _ in frames] == pytest.approx([.2, .6, 1.0])
+    for _, picture in frames:
+        red, green, blue = picture.getpixel((100, 100))
+        assert blue > red+150 and blue > green+150
+    short = list(isolated_window_frames(source, .2, .1))
+    assert len(short) == 1

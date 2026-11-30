@@ -1,25 +1,63 @@
-"""Inspect the actual selected interval, not just a shot's midpoint.
+"""Review the exact selected interval using the final renderer's FFmpeg decoder.
 
-Local OCR only. Failed/missing OCR is recorded as unavailable; it never certifies
-clean footage. Cached frame checks and a wall-time budget bound optional work.
+Shortlisted windows are decoded once at low resolution. OCR is local, cached by
+source-file identity and time, and bounded by a shared wall-time allowance.
+Missing/partial inspection is explicitly reported, never certified clean.
 """
 from __future__ import annotations
+from io import BytesIO
 import math
 from pathlib import Path
-import shutil
-import time
 import re
+import shutil
+import subprocess
+import time
 
+from PIL import Image
 from .core import PipelineError
 
+SAMPLE_STEP = .4
+MAX_SAMPLES = 56
+REVIEW_SECONDS = 90
+
+
+def sample_points(start, seconds, still=False):
+    return [float(start)] if still else [
+        float(start)+i*SAMPLE_STEP for i in range(min(MAX_SAMPLES, max(1, math.ceil(seconds/SAMPLE_STEP))))]
+
+
+def decode_window(path, start, seconds, still=False):
+    """Use one bounded sequential FFmpeg decode, with the same seek as rendering.
+
+    OpenCV random seeking and FFmpeg extraction need not agree for every file.
+    The inspection must match the frames the renderer will actually use.
+    """
+    points = sample_points(start, seconds, still)
+    filters = "scale=960:-2"
+    if not still and seconds >= SAMPLE_STEP:
+        filters = "setpts=PTS-STARTPTS,fps=5/2:round=up:start_time=0,"+filters
+    args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+            "-threads", "1", "-filter_threads", "1", "-ss", str(float(start)),
+            "-i", str(path)]
+    if not still:
+        args += ["-t", str(float(seconds))]
+    args += ["-an", "-vf", filters, "-frames:v", str(len(points)), "-threads", "1",
+             "-q:v", "4", "-c:v", "mjpeg", "-f", "image2pipe", "-"]
+    result = subprocess.run(args, capture_output=True, check=True, timeout=20)
+    data = result.stdout
+    offset = 0
+    for point in points:
+        beginning = data.find(b"\xff\xd8", offset)
+        ending = data.find(b"\xff\xd9", beginning+2) if beginning >= 0 else -1
+        if beginning < 0 or ending < 0:
+            break
+        with Image.open(BytesIO(data[beginning:ending+2])) as image:
+            yield point, image.convert("RGB")
+        offset = ending+2
 
 
 def text_slate(picture, text):
-    """Sparse uppercase display lettering on a mostly flat image is a slate.
-
-    This uses layout/texture, not a list of review adjectives. A busy scene or
-    ordinary mixed-case in-world writing does not meet these conditions.
-    """
+    """Recognize sparse uppercase display lettering by layout, not review adjectives."""
     import cv2
     import numpy as np
     words = re.findall(r"[A-Za-z]+", text)
@@ -35,56 +73,60 @@ def text_slate(picture, text):
 
 
 def clean_window(selector, path, start, seconds, *, still=False):
-    from .shots import frame_text, get_frame, text_card_kind, matches_title_card
-    import numpy as np
+    from .shots import frame_text, text_card_kind, matches_title_card
     path = Path(path)
     start, seconds = float(start), float(seconds)
     if not all(math.isfinite(x) for x in (start, seconds)) or start < 0 or seconds <= 0:
         return False
     report = getattr(selector, "window_review", None)
     if not isinstance(report, dict):
-        report = {"checked_windows": 0, "partial_windows": 0, "rejected_windows": [], "unavailable_windows": 0}
+        report = {"decoder": "ffmpeg_selected_interval", "checked_windows": 0,
+                  "partial_windows": 0, "rejected_windows": [], "unavailable_windows": 0}
         selector.window_review = report
     if not shutil.which("tesseract"):
         report["unavailable_windows"] += 1
         return True
     budget = getattr(selector, "_window_review_seconds", 0.0)
-    if budget >= 90:
+    if budget >= REVIEW_SECONDS:
         report["unavailable_windows"] += 1
         return True
     cache = getattr(selector, "_window_ocr", None)
     if not isinstance(cache, dict):
         cache = {}
         selector._window_ocr = cache
-    # Trailer review slates can last under a second. Midpoint/one-second
-    # sampling missed them in actual exports; inspect shortlisted intervals
-    # at approximately 0.4s with an explicit per-window and total-time bound.
-    points = [start] if still else np.linspace(start+.04, start+max(.04, seconds-.08),
-                                               min(56, max(3, math.ceil(seconds/.4)+1)))
     try:
         stat = path.stat()
         identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
     except OSError:
         identity = None
+    points = sample_points(start, seconds, still)
+    results = getattr(selector, "_window_results", None)
+    if not isinstance(results, dict):
+        results = {}
+        selector._window_results = results
+    window_key = (str(path), identity, round(start, 3), round(seconds, 3), bool(still))
+    if window_key in results:
+        return results[window_key]
+    def stamp(point):
+        return (str(path), round(float(point), 2), identity)
+    cached = all(stamp(point) in cache for point in points)
+    frames = ((point, None) for point in points) if cached else decode_window(path, start, seconds, still)
     checked = 0
     begun = time.monotonic()
     try:
-        for point in points:
-            stamp = (str(path), round(float(point), 2), identity)
-            if stamp not in cache:
-                if budget + time.monotonic()-begun >= 90:
+        for point, picture in frames:
+            mark = stamp(point)
+            if mark not in cache:
+                if budget + time.monotonic()-begun >= REVIEW_SECONDS:
                     break
-                try:
-                    picture = get_frame(path, float(point))
-                    # Corner channel/uploader marks and bottom subtitles are not
-                    # full-screen slates. Keep the central picture/credit field.
-                    picture = picture.crop((0, round(picture.height*.12), picture.width, round(picture.height*.83)))
-                    text = frame_text(picture)
-                    cache[stamp] = {"text": text, "slate": text_slate(picture, text)}
-                except (PipelineError, OSError, RuntimeError, ValueError, TypeError, AttributeError):
-                    cache[stamp] = None
-            saved = cache[stamp]
-            if saved is None:
+                if picture is None:
+                    continue
+                # Ignore small corner branding and bottom subtitle bands.
+                picture = picture.crop((0, round(picture.height*.12), picture.width, round(picture.height*.83)))
+                text = frame_text(picture)
+                cache[mark] = {"text": text, "slate": text_slate(picture, text)}
+            saved = cache[mark]
+            if not isinstance(saved, dict):
                 continue
             text = saved["text"]
             checked += 1
@@ -92,7 +134,7 @@ def clean_window(selector, path, start, seconds, *, still=False):
             if kind is None and saved["slate"]:
                 kind = "promo"
             if kind == "text":
-                # In-world signs, documents and ordinary subtitles are not automatically promos.
+                # Ordinary in-world documents are not automatically promotional slates.
                 letters = [char for char in text if char.isalpha()]
                 if not letters or sum(char.isupper() for char in letters)/len(letters) < .72:
                     kind = None
@@ -103,13 +145,18 @@ def clean_window(selector, path, start, seconds, *, still=False):
                 report["rejected_windows"].append({"source": str(path), "start": start,
                                                     "seconds": seconds, "at": round(float(point), 3),
                                                     "kind": kind, "text": text[:240]})
+                results[window_key] = False
                 return False
-        if checked == len(points):
-            report["checked_windows"] += 1
-        elif checked:
-            report["partial_windows"] += 1
-        else:
-            report["unavailable_windows"] += 1
-        return True
+    except (PipelineError, OSError, RuntimeError, ValueError, TypeError, AttributeError,
+            subprocess.SubprocessError):
+        pass  # Optional review cannot certify unavailable frames or destroy a usable draft.
     finally:
         selector._window_review_seconds = budget + time.monotonic()-begun
+    if checked == len(points):
+        report["checked_windows"] += 1
+        results[window_key] = True
+    elif checked:
+        report["partial_windows"] += 1
+    else:
+        report["unavailable_windows"] += 1
+    return True
