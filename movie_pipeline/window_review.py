@@ -73,6 +73,43 @@ def text_slate(picture, text):
 
 
 
+
+def sparse_text_lines(picture):
+    """Find separate display-text rows without assuming a word or screen position."""
+    import cv2
+    import numpy as np
+    gray = np.asarray(picture.convert("L"))
+    # Bright display lettering is common on dark cards. The surrounding slate
+    # gate in scene_text prevents this optional route on most ordinary scenes.
+    threshold = max(160, min(225, float(np.percentile(gray, 97))))
+    mask = (gray >= threshold).astype(np.uint8)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    height, width = gray.shape
+    boxes = []
+    for x, y, w, h, area in stats[1:min(count, 2001)]:
+        if (max(8, height*.035) <= h <= height*.45 and
+                max(3, width*.003) <= w <= width*.24 and area >= 20):
+            boxes.append((int(x), int(y), int(w), int(h)))
+    groups = []
+    for box in sorted(boxes, key=lambda b: b[1]+b[3]/2):
+        x, y, w, h = box
+        group = next((g for g in groups
+                      if abs((y+h/2)-np.median([b[1]+b[3]/2 for b in g]))
+                      < .45*max(h, float(np.median([b[3] for b in g])))), None)
+        if group is None:
+            groups.append([box])
+        else:
+            group.append(box)
+    plausible = [g for g in groups if len(g) >= 3
+                 and sum(b[2] for b in g) >= width*.12]
+    for group in sorted(plausible, key=lambda g: sum(b[2]*b[3] for b in g), reverse=True)[:2]:
+        x0, y0 = min(b[0] for b in group), min(b[1] for b in group)
+        x1, y1 = max(b[0]+b[2] for b in group), max(b[1]+b[3] for b in group)
+        padding = max(8, round((y1-y0)*.18))
+        yield picture.crop((max(0, x0-padding), max(0, y0-padding),
+                            min(width, x1+padding), min(height, y1+padding)))
+
+
 def scene_text(picture):
     """Sparse-text fallback for graphic slates the normal paragraph mode misses."""
     import numpy as np
@@ -99,7 +136,28 @@ def scene_text(picture):
         alternative = result.stdout.decode("utf-8", errors="ignore")[:4000] if result.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         alternative = ""
-    return alternative if len(re.findall(r"[A-Za-z]", alternative)) > len(re.findall(r"[A-Za-z]", text)) else text
+    best = alternative if len(re.findall(r"[A-Za-z]", alternative)) > len(re.findall(r"[A-Za-z]", text)) else text
+    if len(re.findall(r"[A-Za-z]", best)) >= 5:
+        return best
+    # Stars, horizontal flares and mixed type sizes can defeat paragraph AND
+    # sparse modes. Isolate up to two glyph rows and read them as single lines.
+    for line in sparse_text_lines(picture):
+        prepared = ImageOps.autocontrast(line.convert("L"))
+        if float(gray.mean()) < 127:
+            prepared = ImageOps.invert(prepared)
+        prepared = ImageOps.expand(prepared, border=12, fill=255)
+        buffer = BytesIO()
+        prepared.save(buffer, format="PNG")
+        try:
+            result = subprocess.run([command, "stdin", "stdout", "--psm", "7"],
+                                    input=buffer.getvalue(), capture_output=True, check=False, timeout=2)
+            value = result.stdout.decode("utf-8", errors="ignore")[:4000] if result.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if (re.search(r"[A-Za-z]{4,}", value) and
+                len(re.findall(r"[A-Za-z]", value)) >= 5):
+            return value
+    return best
 
 
 def clean_window(selector, path, start, seconds, *, still=False):

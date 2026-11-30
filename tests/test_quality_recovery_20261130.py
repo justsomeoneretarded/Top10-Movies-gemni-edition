@@ -399,3 +399,33 @@ def test_sparse_graphic_ocr_falls_back_when_paragraph_mode_returns_no_words(monk
     monkeypatch.setattr(window_review.subprocess, "run", run)
     assert "EXTRAORDINARY" in window_review.scene_text(picture)
     assert run.call_args.args[0][-2:] == ["--psm", "11"]
+
+
+def test_sparse_graphic_line_detection_separates_lettering_from_stars_and_flare(monkeypatch):
+    from movie_pipeline import window_review
+    from PIL import ImageFont
+    picture = Image.new("RGB", (960, 400), "#102037")
+    draw = ImageDraw.Draw(picture)
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 75)
+    draw.text((155, 65), "EXTRAORDINARY", font=font, fill="white")
+    # A full-width light streak and an unrelated lower row defeat whole-frame OCR.
+    draw.rectangle((0, 165, 959, 170), fill="#eeeeee")
+    draw.text((285, 205), "****", font=font, fill="white")
+    lines = list(window_review.sparse_text_lines(picture))
+    assert lines
+    assert any(line.height < picture.height*.5 and line.width > picture.width*.5 for line in lines)
+    monkeypatch.setattr(shots, "frame_text", lambda *args: "")
+    monkeypatch.setattr(window_review.shutil, "which", lambda *args: "/usr/bin/tesseract")
+    def read(command, **kwargs):
+        return SimpleNamespace(returncode=0, stdout=b"" if command[-1] == "11" else b"EXTRAORDINARY")
+    monkeypatch.setattr(window_review.subprocess, "run", read)
+    assert window_review.scene_text(picture) == "EXTRAORDINARY"
+
+
+def test_sparse_line_fallback_does_not_invent_text_when_ocr_remains_unavailable(monkeypatch):
+    from movie_pipeline import window_review
+    monkeypatch.setattr(shots, "frame_text", lambda *args: "")
+    monkeypatch.setattr(window_review.shutil, "which", lambda *args: "/usr/bin/tesseract")
+    monkeypatch.setattr(window_review.subprocess, "run",
+                        Mock(return_value=SimpleNamespace(returncode=1, stdout=b"")))
+    assert window_review.scene_text(Image.new("RGB", (960, 400), "#102037")) == ""
