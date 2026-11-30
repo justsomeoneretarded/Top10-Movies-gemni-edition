@@ -88,6 +88,7 @@ selector = SimpleNamespace(titles={})
 for start in (2.5, 7.5, 12.5, 17.5, 22.5, 27.5, 32.5, 37.5, 42.5):
     clean_window(selector, small, start, 5)
 report["window_review"] = selector.window_review
+report["ocr_samples"] = [{"at": stamp[1], "text": value["text"]} for stamp, value in getattr(selector, "_window_ocr", {}).items() if isinstance(value, dict) and value.get("text")]
 # Successful OCR of a known prior mistake demonstrates real-media coverage.
 # A particular old export can lack a credit at our sampled point; report that
 # honestly rather than fabricating a newly rendered result.

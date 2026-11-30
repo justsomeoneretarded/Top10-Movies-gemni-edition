@@ -183,9 +183,14 @@ def edit_episode(writer, title, brief, sections, films):
 
 
 def peak_rank(clip):
-    return (float(clip.get("intensity", .5)) * .8
-            + float(clip.get("semantic_strength", clip.get("action_strength", 0))) * 3
-            + float(clip.get("opening_fit", 0)) * .2 + float(clip.get("score", 0)) * .1)
+    # Intensity is normalized inside each trailer: a quiet trailer's "best"
+    # shot can score .97 without showing an event. Genre-event evidence must
+    # outweigh that relative loudness/motion rank. This remains a soft order,
+    # never a quota or rejection threshold.
+    return (float(clip.get("semantic_strength", clip.get("action_strength", 0))) * 12
+            + float(clip.get("opening_fit", 0)) * .8
+            + float(clip.get("intensity", .5)) * .25
+            + float(clip.get("score", 0)) * .15)
 
 
 def select_opening(options, enrich, usable, *, maximum=22.0):

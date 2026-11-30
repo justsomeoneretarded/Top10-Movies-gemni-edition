@@ -8,8 +8,30 @@ import math
 from pathlib import Path
 import shutil
 import time
+import re
 
 from .core import PipelineError
+
+
+
+def text_slate(picture, text):
+    """Sparse uppercase display lettering on a mostly flat image is a slate.
+
+    This uses layout/texture, not a list of review adjectives. A busy scene or
+    ordinary mixed-case in-world writing does not meet these conditions.
+    """
+    import cv2
+    import numpy as np
+    words = re.findall(r"[A-Za-z]+", text)
+    letters = [char for char in text if char.isalpha()]
+    if (not 1 <= len(words) <= 10 or len(letters) < 5 or
+            sum(char.isupper() for char in letters)/len(letters) < .85):
+        return False
+    gray = np.asarray(picture.convert("L").resize((320, 176)), dtype=np.float32)
+    tiles = gray.reshape(11, 16, 20, 16).transpose(0, 2, 1, 3).reshape(-1, 256)
+    flat_tiles = float(np.mean(tiles.std(axis=1) < 10))
+    edges = float(np.mean(np.abs(cv2.Laplacian(gray, cv2.CV_32F)) > 18))
+    return flat_tiles > .72 and edges < .12
 
 
 def clean_window(selector, path, start, seconds, *, still=False):
@@ -21,7 +43,7 @@ def clean_window(selector, path, start, seconds, *, still=False):
         return False
     report = getattr(selector, "window_review", None)
     if not isinstance(report, dict):
-        report = {"checked_windows": 0, "rejected_windows": [], "unavailable_windows": 0}
+        report = {"checked_windows": 0, "partial_windows": 0, "rejected_windows": [], "unavailable_windows": 0}
         selector.window_review = report
     if not shutil.which("tesseract"):
         report["unavailable_windows"] += 1
@@ -34,8 +56,11 @@ def clean_window(selector, path, start, seconds, *, still=False):
     if not isinstance(cache, dict):
         cache = {}
         selector._window_ocr = cache
+    # Trailer review slates can last under a second. Midpoint/one-second
+    # sampling missed them in actual exports; inspect shortlisted intervals
+    # at approximately 0.4s with an explicit per-window and total-time bound.
     points = [start] if still else np.linspace(start+.04, start+max(.04, seconds-.08),
-                                               min(12, max(3, math.ceil(seconds/1.2)+1)))
+                                               min(56, max(3, math.ceil(seconds/.4)+1)))
     checked = 0
     begun = time.monotonic()
     try:
@@ -48,14 +73,18 @@ def clean_window(selector, path, start, seconds, *, still=False):
                     picture = get_frame(path, float(point))
                     # Exclude the ordinary subtitle band; retain central review/credit slates.
                     picture = picture.crop((0, 0, picture.width, round(picture.height*.83)))
-                    cache[stamp] = frame_text(picture)
+                    text = frame_text(picture)
+                    cache[stamp] = {"text": text, "slate": text_slate(picture, text)}
                 except (PipelineError, OSError, RuntimeError, ValueError, TypeError, AttributeError):
                     cache[stamp] = None
-            text = cache[stamp]
-            if text is None:
+            saved = cache[stamp]
+            if saved is None:
                 continue
+            text = saved["text"]
             checked += 1
             kind = text_card_kind(text)
+            if kind is None and saved["slate"]:
+                kind = "promo"
             if kind == "text":
                 # In-world signs, documents and ordinary subtitles are not automatically promos.
                 letters = [char for char in text if char.isalpha()]
@@ -69,8 +98,10 @@ def clean_window(selector, path, start, seconds, *, still=False):
                                                     "seconds": seconds, "at": round(float(point), 3),
                                                     "kind": kind, "text": text[:240]})
                 return False
-        if checked:
+        if checked == len(points):
             report["checked_windows"] += 1
+        elif checked:
+            report["partial_windows"] += 1
         else:
             report["unavailable_windows"] += 1
         return True

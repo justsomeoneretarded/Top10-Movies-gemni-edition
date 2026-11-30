@@ -23,6 +23,11 @@ jobs:
         timeout-minutes: 35
         run: bash scripts/install_system_packages.sh ffmpeg fonts-dejavu-core
       - run: python -m pip install -e '.[test]'
+      - name: Check observed quality regressions first
+        timeout-minutes: 3
+        run: |
+          python -m compileall -q movie_pipeline scripts
+          pytest -q tests/test_quality_recovery_20261130.py --tb=short
       - name: Run tests
         timeout-minutes: 25
         shell: bash

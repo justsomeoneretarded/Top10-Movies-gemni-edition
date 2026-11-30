@@ -213,3 +213,36 @@ def test_ordinary_in_world_writing_is_not_a_promotional_card(monkeypatch):
     selector = SimpleNamespace(titles={})
     assert clean_window(selector, Path("source.mp4"), 5, 4)
     assert selector.window_review["rejected_windows"] == []
+
+
+def test_short_review_slate_does_not_need_a_hardcoded_review_adjective():
+    from movie_pipeline.window_review import text_slate
+    picture = Image.new("RGB", (640, 360), "#101827")
+    draw = ImageDraw.Draw(picture)
+    draw.text((245, 170), "EXTRAORDINARY", fill="white")
+    assert text_slate(picture, "EXTRAORDINARY")
+    assert not text_slate(picture, "The missing witness was seen near the station.")
+    busy = Image.fromarray(np.random.default_rng(17).integers(0, 256, (360, 640, 3), dtype=np.uint8))
+    assert not text_slate(busy, "EXTRAORDINARY")
+
+
+def test_subsecond_card_between_old_one_second_samples_is_detected(monkeypatch):
+    monkeypatch.setattr("movie_pipeline.window_review.shutil.which", lambda command: "/usr/bin/tesseract")
+    def frame(path, second):
+        # 0.55-second insert falls between the old sample positions.
+        return Image.new("RGB", (640, 360), "white" if 11.8 <= second <= 12.35 else "#566f86")
+    monkeypatch.setattr(shots, "get_frame", frame)
+    monkeypatch.setattr(shots, "frame_text",
+                        lambda picture: '"EXTRAORDINARY"' if picture.getpixel((0, 0)) == (255, 255, 255) else "")
+    selector = SimpleNamespace(titles={})
+    assert clean_window(selector, Path("source.mp4"), 7.5, 5) is False
+    assert 11.8 <= selector.window_review["rejected_windows"][0]["at"] <= 12.35
+
+
+def test_relative_loudness_rank_cannot_turn_a_quiet_closeup_into_the_strongest_hook():
+    from movie_pipeline.editorial_quality import peak_rank
+    quiet = {"semantic_strength": .0369, "intensity": .9669, "score": .63}
+    event = {"semantic_strength": .085, "intensity": .65, "score": .62}
+    assert peak_rank(event) > peak_rank(quiet)
+    # No semantic-evidence quota: limited footage still has a deterministic order.
+    assert isinstance(peak_rank({"semantic_strength": -.02, "intensity": .4}), float)
