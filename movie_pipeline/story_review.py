@@ -72,7 +72,7 @@ def _valid_quotes(quotes, packet):
                _normal(q) in material for q in quotes)
 
 
-def review_script(writer, title, brief, films, script):
+def review_script(writer, title, brief, films, script, *, allow_model=True):
     """One evidence-backed whole-list pass, with independently validated row adoption.
 
     This is an editorial check, not proof that every resulting claim is correct.
@@ -102,6 +102,14 @@ def review_script(writer, title, brief, films, script):
                         "paragraphs": paragraphs, "evidence": _packet(films[f], max(1200, min(5000, 22000//max(1, len(films))))),
                         "editorial_findings": prose_findings(paragraphs)})
     if not entries:
+        return result
+    if not any(entry["evidence"]["source_story"] for entry in entries):
+        package["story_review"] = {"version": VERSION, "status": "limited_material",
+                                  "adopted_sections": [], "basis": "no supplied story evidence; no verification claim"}
+        return result
+    if not allow_model:
+        package["story_review"] = {"version": VERSION, "status": "prior_episode_edit_unavailable",
+                                  "adopted_sections": [], "basis": "complete draft retained; no verification claim"}
         return result
     digest = key("final-story-review", VERSION, writer.model, title, brief, entries)
     if package.get("story_review", {}).get("input_digest") == digest:

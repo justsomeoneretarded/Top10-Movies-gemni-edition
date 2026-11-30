@@ -246,3 +246,71 @@ def test_relative_loudness_rank_cannot_turn_a_quiet_closeup_into_the_strongest_h
     assert peak_rank(event) > peak_rank(quiet)
     # No semantic-evidence quota: limited footage still has a deterministic order.
     assert isinstance(peak_rank({"semantic_strength": -.02, "intensity": .4}), float)
+
+
+def test_unavailable_original_audio_can_still_allow_one_music_backed_pause_inside_a_review(monkeypatch, tmp_path):
+    from movie_pipeline import core
+    source = Path("source.mp4")
+    rows = [{"source": str(source), "start": n*10, "duration": 6,
+             "coherent_start": n*10, "coherent_end": n*10+6,
+             "semantic_strength": .1, "intensity": .8, "score": .5} for n in range(4)]
+    monkeypatch.setattr(moments, "candidates", lambda *args: rows)
+    monkeypatch.setattr(moments, "select_opening", lambda *args: ([], {}))
+    monkeypatch.setattr(moments, "_enrich", lambda *args: None)
+    monkeypatch.setattr(core, "duration", lambda *args: 20)
+    selector = SimpleNamespace(identity_relevance=lambda *args: np.ones(4),
+                               card_kind=lambda *args: None)
+    sections = [{"kind": "film", "film": 0, "rank_intro_version": 1,
+                 "paragraphs": ["Number 1: Example.", "A driver steals a van.", "The gang follows him."]}]
+    plan = moments.plan_episode(selector, [[source]], {str(source): []}, [{"title": "Example"}],
+                                sections, {(0, 1): Path("one.wav"), (0, 2): Path("two.wav")},
+                                {}, None, tmp_path)
+    assert plan["previews"][0]["visual_only"] is True
+    assert len(plan["inserts"][0]) == 1
+    assert all(c["muted"] and not c["native_verified"] for c in plan["inserts"][0].values())
+
+
+def test_replacing_source_bytes_invalidates_interval_ocr_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr("movie_pipeline.window_review.shutil.which", lambda command: "/usr/bin/tesseract")
+    source = tmp_path/"source.mp4"
+    source.write_bytes(b"old source")
+    monkeypatch.setattr(shots, "get_frame", lambda *args: Image.new("RGB", (640, 360), "#667788"))
+    read = Mock(return_value="")
+    monkeypatch.setattr(shots, "frame_text", read)
+    selector = SimpleNamespace(titles={})
+    assert clean_window(selector, source, 3, .2)
+    calls = read.call_count
+    replacement = tmp_path/"new.mp4"
+    replacement.write_bytes(b"new source")
+    replacement.replace(source)
+    read.return_value = '"EXTRAORDINARY"'
+    assert clean_window(selector, source, 3, .2) is False
+    assert read.call_count > calls
+
+
+def test_corner_channel_branding_does_not_turn_a_clean_dark_scene_into_a_slate(monkeypatch):
+    monkeypatch.setattr("movie_pipeline.window_review.shutil.which", lambda command: "/usr/bin/tesseract")
+    picture = Image.new("RGB", (640, 360), "#101827")
+    ImageDraw.Draw(picture).rectangle((300, 2, 420, 28), fill="white")
+    monkeypatch.setattr(shots, "get_frame", lambda *args: picture)
+    def ocr(crop):
+        assert crop.getpixel((350, 5)) != (255, 255, 255)
+        return ""
+    monkeypatch.setattr(shots, "frame_text", ocr)
+    selector = SimpleNamespace(titles={})
+    assert clean_window(selector, Path("source.mp4"), 4, 3)
+    assert selector.window_review["rejected_windows"] == []
+
+
+def test_missing_story_evidence_never_triggers_unanchored_model_verification():
+    writer = SimpleNamespace(model="test", cache_dir=None, ask=Mock())
+    result = review_script(writer, "One show", "", [{"title": "Cedar House"}], episode())
+    writer.ask.assert_not_called()
+    assert result["package"]["story_review"]["status"] == "limited_material"
+
+
+def test_an_unavailable_prior_edit_does_not_consume_a_second_model_stage():
+    writer = SimpleNamespace(model="test", cache_dir=None, ask=Mock())
+    result = review_script(writer, "One show", "", evidence(), episode(), allow_model=False)
+    writer.ask.assert_not_called()
+    assert result["package"]["story_review"]["status"] == "prior_episode_edit_unavailable"

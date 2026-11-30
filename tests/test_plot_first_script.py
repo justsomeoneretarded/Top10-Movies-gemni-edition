@@ -240,7 +240,7 @@ def test_an_old_cast_list_brief_does_not_override_the_plot_review_instructions()
     prompt = writer.ask.call_args.args[0]
     assert "keeping production rollcalls out of the review" in prompt
     assert all(name not in prompt for name in ("Jane Director", "Alex Creator", "Terry Actor"))
-def test_scene_advisory_remains_available_without_becoming_plot_evidence():
+def test_scene_advisory_remains_available_to_editing_without_entering_spoken_story():
     film = {**FILM, "available_scenes": ["A crowded hospital corridor."]}
     writer = Writer()
     short = "Number 1: Example. " + FILM["overview"]
@@ -248,8 +248,13 @@ def test_scene_advisory_remains_available_without_becoming_plot_evidence():
     assert writer.narration("Top thrillers", "", "rank 1",
                             {**film_facts(film), "rank": 1}, 200) == [short]
     prompt = writer.ask.call_args.args[0]
-    assert "A crowded hospital corridor." in prompt
-    assert "It is visual guidance, not a " in prompt
+    assert "A crowded hospital corridor." not in prompt
+    # Verified visual maps remain available to planning/rendering, not spoken facts.
+    assert film_facts(film)["available_scenes"] == ["A crowded hospital corridor."]
+    from movie_pipeline.editorial_quality import source_evidence
+    packet = source_evidence(film_facts(film))
+    assert packet["editorial_guidance"]["available_scenes"] == film["available_scenes"]
+    assert "available_scenes" not in packet["source_story"]
 
 
 def test_explicit_creative_context_is_an_opt_in_instead_of_default_credit_metadata():

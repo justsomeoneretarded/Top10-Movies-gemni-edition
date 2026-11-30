@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/editorial-evidence.yml'
       - 'scripts/verify_editorial_evidence.py'
+      - 'movie_pipeline/**'
 permissions:
   contents: read
   actions: read

@@ -1398,6 +1398,7 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
         offset += seconds
     except (PipelineError, OSError, StopIteration, KeyError, ValueError) as exc:
         print(f"End screen skipped ({type(exc).__name__}); the final hold remains.", flush=True)
+    save_json(output / "selected-window-review.json", getattr(selector, "window_review", {"status": "not_available"}))
     del selector
     gc.collect()
     from .quality_repair import inspect_visual_export, repair_visual_parts
@@ -1518,7 +1519,6 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
                            visual_repairs=visual_repairs)
     from .editorial_quality import write_editorial_report
     write_editorial_report(output, work, films, script, timeline, speed=speed)
-    save_json(output / "selected-window-review.json", getattr(selector, "window_review", {"status": "not_available"}))
     save_json(output / "story-review.json", script.get("package", {}).get("story_review", {"status": "not_available"}))
     for part in parts:
         part.unlink(missing_ok=True)

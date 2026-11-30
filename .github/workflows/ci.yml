@@ -27,7 +27,7 @@ jobs:
         timeout-minutes: 3
         run: |
           python -m compileall -q movie_pipeline scripts
-          pytest -q tests/test_quality_recovery_20261130.py --tb=short
+          pytest -q tests/test_quality_recovery_20261130.py tests/test_production.py tests/test_natural_narration.py tests/test_sound_alike.py tests/test_plot_first_script.py tests/test_thumbnail_quality_repair.py --tb=short
       - name: Run tests
         timeout-minutes: 25
         shell: bash

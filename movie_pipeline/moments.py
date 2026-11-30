@@ -393,7 +393,10 @@ def plan_episode(selector,pools,shot_lookup,films,sections,speech,dialogue,recog
                 clip=_enrich(candidate,dialogue,recognizer,work)
             except (OSError,ValueError,RuntimeError):
                 clip=None
-            if clip is None and not any(c.get("visual_only") for c in chosen):
+            # Permit one visual-only preview and at most one visual-only pause
+            # within the review. Neither licenses unverified native speech.
+            visual_limit = 2 if chosen and chosen[0].get("visual_only") else 1
+            if clip is None and sum(bool(c.get("visual_only")) for c in chosen) < visual_limit:
                 clip = visual_beat(candidate)
             if clip is None or not _usable(selector,clip,shot_lookup):
                 continue

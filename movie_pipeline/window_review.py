@@ -61,18 +61,24 @@ def clean_window(selector, path, start, seconds, *, still=False):
     # at approximately 0.4s with an explicit per-window and total-time bound.
     points = [start] if still else np.linspace(start+.04, start+max(.04, seconds-.08),
                                                min(56, max(3, math.ceil(seconds/.4)+1)))
+    try:
+        stat = path.stat()
+        identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    except OSError:
+        identity = None
     checked = 0
     begun = time.monotonic()
     try:
         for point in points:
-            stamp = (str(path), round(float(point), 2))
+            stamp = (str(path), round(float(point), 2), identity)
             if stamp not in cache:
                 if budget + time.monotonic()-begun >= 90:
                     break
                 try:
                     picture = get_frame(path, float(point))
-                    # Exclude the ordinary subtitle band; retain central review/credit slates.
-                    picture = picture.crop((0, 0, picture.width, round(picture.height*.83)))
+                    # Corner channel/uploader marks and bottom subtitles are not
+                    # full-screen slates. Keep the central picture/credit field.
+                    picture = picture.crop((0, round(picture.height*.12), picture.width, round(picture.height*.83)))
                     text = frame_text(picture)
                     cache[stamp] = {"text": text, "slate": text_slate(picture, text)}
                 except (PipelineError, OSError, RuntimeError, ValueError, TypeError, AttributeError):

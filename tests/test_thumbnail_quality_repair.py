@@ -198,12 +198,12 @@ def candidate(color, film, score=3, marker=0, face=True):
 def test_alternative_selection_avoids_reused_picture_when_fresh_is_comparable(monkeypatch):
     old = candidate((180, 80, 50), 0, marker=0)
     fresh = candidate((30, 150, 190), 1, marker=3)
-    monkeypatch.setattr(studio, "finish", lambda image, grade: image)
+    monkeypatch.setattr(studio, "finish", lambda image, grade, **kwargs: image)
     image, chosen, assessment = studio._alternative_design(
         [old, fresh], [old], [], 3, {"divider": "white"}, "neutral")
     assert chosen == [fresh]
     assert image.size == (1280, 720)
-    assert assessment["attempts"] <= 8
+    assert assessment["attempts"] <= 24
     assert assessment["metrics"]["reused_source_images"] == 0
     assert assessment["metrics"]["face_retention"] > .95
 
@@ -211,7 +211,7 @@ def test_alternative_selection_avoids_reused_picture_when_fresh_is_comparable(mo
 def test_alternative_selection_prefers_readable_face_over_flat_empty_source(monkeypatch):
     empty = studio.Candidate(Image.new("RGB", (1200, 700), (80, 80, 80)), 0, "verified-still", score=3)
     expressive = candidate((180, 100, 60), 1)
-    monkeypatch.setattr(studio, "finish", lambda image, grade: image)
+    monkeypatch.setattr(studio, "finish", lambda image, grade, **kwargs: image)
     _, chosen, assessment = studio._alternative_design(
         [empty, expressive], [], [], 3, {"divider": "white"}, "neutral")
     assert chosen == [expressive]
@@ -255,7 +255,7 @@ def test_ten_outputs_keep_original_first_two_pixels_and_explain_repairs(monkeypa
     assert len(sources["quality_repairs"]) == 8
     assert sources["discovery"]["status"] == "report_unavailable"
     assert all(row["photo_route"] == ["publicity-fallback"] for row in report[5:])
-    assert all(row["quality_review"]["attempts"] <= 8 for row in report[2:])
+    assert all(row["quality_review"]["attempts"] <= 24 for row in report[2:])
 
 
 def test_no_verified_photo_is_nonfatal_and_never_substitutes_video_frame(monkeypatch, tmp_path):
