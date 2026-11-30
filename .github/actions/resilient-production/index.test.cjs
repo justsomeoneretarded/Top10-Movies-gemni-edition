@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { redact, previousCheckpoint, removableCheckpoints, BoundedLog, runProduction,
+const { redact, currentSequence, previousCheckpoint, removableCheckpoints, BoundedLog, runProduction,
   signalCode, callWorker } = require('./index.cjs');
 
 test('secret values, authorization and signed URL credentials are scrubbed', () => {
@@ -103,4 +103,13 @@ test('cloud signatures, credentials and encoded credential query keys are scrubb
     assert.equal(result.includes(value), false);
   }
   assert.equal(result.includes('v=public-video'), true);
+});
+
+test('sequential jobs continue checkpoint numbering without crossing attempts or runs', () => {
+  const names = ['reliable-checkpoint-42-1-0008', 'reliable-checkpoint-42-2-0002',
+    'reliable-checkpoint-42-2-0007', 'reliable-checkpoint-99-2-9999', 'unrelated'];
+  const artifacts = names.map(name => ({ name }));
+  assert.equal(currentSequence(artifacts, '42', '2'), 7);
+  assert.equal(currentSequence(artifacts, '42', '3'), 0);
+  assert.equal(currentSequence([], '42', '2'), 0);
 });

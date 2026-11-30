@@ -350,7 +350,7 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
                            work=work, research=research, films=films)
 
 
-def produce(title: str, brief: str, movies: str, work: Path, output: Path):
+def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, story_only=False):
     started = time.time()
     from .audio_review import verify_export_audio
     from .availability import enrich_availability
@@ -401,6 +401,9 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     from .voice import Narrator, captions
 
     ctx = setup_run(title, brief, movies, work, output, started)
+    if os.getenv("STORY_HANDOFF_REQUIRED", "").lower() == "true":
+        from scripts.story_handoff import validate_ready
+        validate_ready(ctx.work)
     from .thumbnail_studio import detect_genre
     from .editorial_policy import explicit_genre
     genre = explicit_genre(title, brief)
@@ -587,6 +590,12 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path):
     notice("Script", f"Model {writer.model}. Title: {script['package'].get('title')}. "
            f"Angle: {script['package'].get('episode_plan', {}).get('angle', '-')}. Intro: {intro_preview} "
            f"First review: {first_review[:900]} Elapsed {(time.time()-started)/60:.0f} min.")
+
+    if story_only:
+        from scripts.story_handoff import mark_ready
+        mark_ready(work)
+        notice("Story preparation", "Accepted-footage review and the complete reviewed script are ready for narration and editing.")
+        return
 
     # Check the short intermission before spending an hour on full narration.
     # The same verifier then covers every hook, review, availability line and outro.
@@ -1649,10 +1658,10 @@ def main():
     parser.add_argument("--movies", default=os.getenv("MOVIE_LIST", ""))
     parser.add_argument("--work", type=Path, default=Path("work/jobs"))
     parser.add_argument("--output", type=Path, default=Path("output"))
-    parser.add_argument("--stage", choices=["produce", "prepare", "plan", "script", "footage"], default=os.getenv("PIPELINE_STAGE", "produce"))
+    parser.add_argument("--stage", choices=["produce", "story", "prepare", "plan", "script", "footage"], default=os.getenv("PIPELINE_STAGE", "produce"))
     parser.add_argument("--part", default=os.getenv("PIPELINE_PART", ""))
     args = parser.parse_args()
-    if args.stage != "produce":
+    if args.stage not in {"produce", "story"}:
         try:
             warm(args.stage, args.part, args.title, args.brief, args.movies, args.work, args.output)
         except Exception as exc:  # noqa: BLE001 -- warm-up jobs are optional; produce does any missing work
@@ -1660,7 +1669,10 @@ def main():
             return 1
         return 0
     try:
-        produce(args.title, args.brief, args.movies, args.work, args.output)
+        if args.stage == "story":
+            produce(args.title, args.brief, args.movies, args.work, args.output, story_only=True)
+        else:
+            produce(args.title, args.brief, args.movies, args.work, args.output)
     except Exception as exc:  # noqa: BLE001 -- CLI boundary reports failure without uploading partial output.
         # Failed runs must never upload an apparently finished partial package.
         if args.output.exists():

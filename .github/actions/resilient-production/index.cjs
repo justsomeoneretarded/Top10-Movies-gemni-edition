@@ -54,6 +54,13 @@ function previousCheckpoint(artifacts, runId, attempt) {
   return sortCheckpoints(artifacts, runId).find(item => parseName(item.name, runId).attempt < Number(attempt));
 }
 
+function currentSequence(artifacts, runId, attempt) {
+  return artifacts.reduce((maximum, item) => {
+    const value = parseName(item.name, runId);
+    return value && value.attempt === Number(attempt) ? Math.max(maximum, value.sequence) : maximum;
+  }, 0);
+}
+
 function removableCheckpoints(artifacts, runId, uploadedName) {
   // A successful new upload is always retained even if another attempt races us.
   const older = sortCheckpoints(artifacts, runId).filter(item => item.name !== uploadedName);
@@ -154,6 +161,10 @@ async function artifactWorker(request) {
     } catch { /* successful upload remains usable if listing is unavailable */ }
     return { uploaded: true };
   }
+  if (request.operation === 'sequence') {
+    const { artifacts } = await client.listArtifacts();
+    return { sequence: currentSequence(artifacts, request.runId, request.attempt) };
+  }
   if (request.operation === 'restore') {
     const { artifacts } = await client.listArtifacts();
     const chosen = previousCheckpoint(artifacts, request.runId, request.attempt);
@@ -232,6 +243,19 @@ async function runProduction(python, intervalSeconds, command = null) {
   log.append('Guarded production starting; checkpoint artifacts are best effort.\n');
   // Persist already-warmed state before the long process starts. An immediate
   // host loss can still predate the first upload; no in-process hook can fix that.
+  // Sequential preparation and render jobs share the same run/attempt.
+  // Continue numbering instead of colliding with the preparation snapshots.
+  if (runtimeAvailable()) {
+    const temporary = tempDirectory();
+    try {
+      const result = await callWorker({ operation: 'sequence',
+        runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT }, temporary);
+      if (Number.isSafeInteger(result.sequence) && result.sequence >= 0) {
+        snapshot.sequence = Math.max(snapshot.sequence, result.sequence);
+      }
+    } catch { warning('checkpoint sequence unavailable'); }
+    finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+  }
   await snapshot(python, log);
   const argv = command || [python, '-m', 'scripts.runner_guard', '--log-dir', 'work/runner-diagnostics',
     '--', 'bash', 'scripts/produce_guarded.sh'];
@@ -302,7 +326,7 @@ async function main() {
   return runProduction(python, interval, command);
 }
 
-module.exports = { redact, parseName, sortCheckpoints, previousCheckpoint, removableCheckpoints,
+module.exports = { redact, parseName, sortCheckpoints, currentSequence, previousCheckpoint, removableCheckpoints,
   BoundedLog, runBounded, signalCode, runProduction, callWorker };
 
 if (require.main === module) {

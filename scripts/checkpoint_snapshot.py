@@ -32,7 +32,7 @@ TOKEN = re.compile(r"(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}
 SECRET_KEY = re.compile(r"token|secret|password|passwd|cookie|api.?key|private.?key|authorization|credential", re.I)
 ROOT_JSON = {"input.json", "research.json", "script.json", "quality-report.json",
              "duration-report.json", "speech-verification.json", "audio-review.json",
-             "comparison-audio-review.json"}
+             "comparison-audio-review.json", "story-stage.json"}
 JSON_DIRS = {"script-sections", "availability", "speech-checks", "export-audio-checks",
              "comparison-audio-checks"}
 DIAGNOSTICS = {"production.log", "resources.jsonl"}
@@ -131,15 +131,21 @@ def regular_read(workspace: Path, relative: PurePosixPath, limit: int, *, tail=F
         os.close(directory)
 
 
-def candidates(workspace: Path):
+def candidates(workspace: Path, *, only_job=None):
     jobs = workspace / "work" / "jobs"
     if jobs.is_symlink() or not jobs.is_dir() or (workspace / "work").is_symlink():
         return []
     result = []
     # The pipeline run key is hexadecimal. Never walk arbitrary cache/media trees.
-    with os.scandir(jobs) as entries:
-        job_names = sorted(entry.name for entry in entries
-                           if JOB.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False))[:128]
+    if only_job is not None:
+        if not isinstance(only_job, str) or not JOB.fullmatch(only_job):
+            raise ValueError("invalid_job_scope")
+        selected = jobs / only_job
+        job_names = [only_job] if selected.is_dir() and not selected.is_symlink() else []
+    else:
+        with os.scandir(jobs) as entries:
+            job_names = sorted(entry.name for entry in entries
+                               if JOB.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False))[:128]
     for job in job_names:
         root = jobs / job
         for name in sorted(ROOT_JSON):
@@ -176,7 +182,7 @@ def add_bytes(archive, name: str, data: bytes):
     archive.addfile(member, io.BytesIO(data))
 
 
-def create_snapshot(workspace: Path, output: Path, *, max_bytes=MAX_BYTES):
+def create_snapshot(workspace: Path, output: Path, *, max_bytes=MAX_BYTES, only_job=None):
     workspace = workspace.resolve()
     if not 65536 <= max_bytes <= MAX_BYTES:
         raise ValueError("invalid_budget")
@@ -189,7 +195,7 @@ def create_snapshot(workspace: Path, output: Path, *, max_bytes=MAX_BYTES):
     os.close(descriptor)
     try:
         with tarfile.open(temporary, "w:gz", compresslevel=1, format=tarfile.USTAR_FORMAT) as archive:
-            for relative in candidates(workspace):
+            for relative in candidates(workspace, only_job=only_job):
                 if len(selected) >= MAX_FILES:
                     skipped["file_limit"] += 1
                     continue
