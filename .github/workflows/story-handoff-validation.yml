@@ -109,11 +109,22 @@ jobs:
         with:
           result-encoding: string
           script: |
-            const {currentSequence} = require(process.env.GITHUB_WORKSPACE+'/.github/actions/resilient-production/index.cjs');
-            const response = await github.rest.actions.listWorkflowRunArtifacts({...context.repo, run_id:context.runId});
-            const value = currentSequence(response.data.artifacts, context.runId, process.env.GITHUB_RUN_ATTEMPT);
+            const {currentSequence,parseName} = require(process.env.GITHUB_WORKSPACE+'/.github/actions/resilient-production/index.cjs');
+            let value = 0, checkpoints = [], sequences = [];
+            // Artifact deletion can finish before the REST index reflects it.
+            // Poll metadata briefly; keep the exact newest-two requirement.
+            for (let attempt=0; attempt<6; attempt++) {
+              const response = await github.rest.actions.listWorkflowRunArtifacts({...context.repo, run_id:context.runId});
+              value = currentSequence(response.data.artifacts, context.runId, process.env.GITHUB_RUN_ATTEMPT);
+              checkpoints = response.data.artifacts.filter(a=>a.name.startsWith('reliable-checkpoint-'+context.runId+'-'));
+              sequences = checkpoints.map(a=>parseName(a.name,context.runId)).filter(Boolean).map(a=>a.sequence).sort((a,b)=>a-b);
+              if (value > Number(process.env.PREVIOUS_SEQUENCE) && checkpoints.length === 2 &&
+                  sequences[0] === value-1 && sequences[1] === value) break;
+              if (attempt < 5) await new Promise(resolve=>setTimeout(resolve,3000));
+            }
             if (value <= Number(process.env.PREVIOUS_SEQUENCE)) throw Error('Checkpoint sequence did not continue');
-            const checkpoints = response.data.artifacts.filter(a=>a.name.startsWith('reliable-checkpoint-'+context.runId+'-'));
-            if (checkpoints.length !== 2) throw Error('Newest-two retention changed');
+            if (checkpoints.length !== 2 || sequences[0] !== value-1 || sequences[1] !== value) {
+              throw Error('Newest-two retention changed: '+checkpoints.map(a=>a.name).join(','));
+            }
             console.log('CROSS_JOB_CHECKPOINT_SEQUENCE passed; newest two retained');
             return value;
