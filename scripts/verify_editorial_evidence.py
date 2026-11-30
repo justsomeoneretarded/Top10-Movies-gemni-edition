@@ -116,6 +116,12 @@ report["ocr_samples"] = [{"at": stamp[1], "text": value["text"]} for stamp, valu
 # A particular old export can lack a credit at our sampled point; report that
 # honestly rather than fabricating a newly rendered result.
 found = selector.window_review["rejected_windows"]
+expected_card = os.getenv("EVIDENCE_EXPECT_PROMO_AT", "")
+if expected_card:
+    target = float(expected_card)
+    if not any(row["kind"] == "promo" and row["start"] <= target < row["start"]+row["seconds"]
+               for row in found):
+        raise RuntimeError("The observed historical promotional interval was not recovered")
 print("QUALITY_WINDOW_REJECTIONS " + json.dumps(found), flush=True)
 sheet = Image.new("RGB", (960, max(1, len(found))*205), "#111217")
 draw = ImageDraw.Draw(sheet)
