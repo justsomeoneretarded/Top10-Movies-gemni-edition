@@ -23,7 +23,7 @@ WRITING_CONTRACT = (
 
 STORY_KEYS = ("overview", "premise", "plot", "plot_summary", "synopsis", "storyline",
               "wiki_plot", "wiki_synopsis", "research_plot", "story", "wiki_summary", "summary",
-              "research_notes", "grounded_notes")
+              "research_notes", "grounded_notes", "character_context")
 
 
 def source_evidence(facts):
@@ -102,7 +102,7 @@ def edit_episode(writer, title, brief, sections, films):
         evidence.append(packet)
     payload = [{"id": i, "kind": s.get("kind"), "film": s.get("film"),
                 "paragraphs": s.get("paragraphs", [])} for i, s in enumerate(sections)]
-    digest = key("episode-grounded-v1", writer.model, title, brief, payload, evidence)
+    digest = key("episode-grounded-v2", writer.model, title, brief, payload, evidence)
     cache = writer.cache_dir / f"{digest}.json" if writer.cache_dir else None
     try:
         if cache and cache.exists():
@@ -183,9 +183,14 @@ def edit_episode(writer, title, brief, sections, films):
 
 
 def peak_rank(clip):
-    return (float(clip.get("intensity", .5)) * .8
-            + float(clip.get("semantic_strength", clip.get("action_strength", 0))) * 3
-            + float(clip.get("opening_fit", 0)) * .2 + float(clip.get("score", 0)) * .1)
+    # Intensity is normalized inside each trailer: a quiet trailer's "best"
+    # shot can score .97 without showing an event. Genre-event evidence must
+    # outweigh that relative loudness/motion rank. This remains a soft order,
+    # never a quota or rejection threshold.
+    return (float(clip.get("semantic_strength", clip.get("action_strength", 0))) * 12
+            + float(clip.get("opening_fit", 0)) * .8
+            + float(clip.get("intensity", .5)) * .25
+            + float(clip.get("score", 0)) * .15)
 
 
 def select_opening(options, enrich, usable, *, maximum=22.0):

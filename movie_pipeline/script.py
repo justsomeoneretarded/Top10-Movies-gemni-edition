@@ -16,7 +16,7 @@ from .timing import narration_words
 from .editorial_quality import WRITING_CONTRACT, source_evidence, edit_episode
 from .plot_context import character_names, plot_material, remove_credit_sentences, story_text
 
-SCRIPT_POLICY_VERSION = 9
+SCRIPT_POLICY_VERSION = 10
 DELIVERIES = ("hype", "normal", "dramatic", "calm")
 OPENING = "a punchy opening hook, without listing every title"
 CLOSING = "a short closing thought and one audience question"
@@ -463,6 +463,8 @@ class Writer:
                 pass
         refreshed.setdefault("package", {})["script_policy_version"] = SCRIPT_POLICY_VERSION
         from .packaging import refresh_availability
+        from .story_review import review_script
+        refreshed = review_script(self, title, brief, films, refreshed)
         return refresh_availability(refreshed, films)
 
     def _prepare_local_model(self):
@@ -700,9 +702,11 @@ class Writer:
         visible = narration_material({name: value for name, value in facts.items() if name not in {"titles", "other_titles"}})
         visible["source_evidence"] = source_evidence(facts)
         visible.pop("episode_plan", None)
+        visible.pop("available_scenes", None)
+        visible["source_evidence"].pop("editorial_guidance", None)  # clip labels are not spoken plot facts
         if opening or closing:
             visible["count"] = max(1, facts.get("count") or len(facts.get("titles", [])))
-        cache = self.cache_dir / f"{key('narration-v14-grounded', self.model, topic, brief, label, visible, goal)}.json" if self.cache_dir else None
+        cache = self.cache_dir / f"{key('narration-v15-evidence', self.model, topic, brief, label, visible, goal)}.json" if self.cache_dir else None
         if cache and cache.exists():
             saved = narration_paragraphs(json.loads(cache.read_text()))
             if not opening and not closing:

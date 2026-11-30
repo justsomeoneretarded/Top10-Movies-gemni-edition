@@ -208,7 +208,25 @@ def _best_preview(selector, sources, shot_lookup, text, seconds, action, dialogu
                 pass
             result["still"]=True
         return 0.0,result
-    _peak,tier,full,score,_source,_start,result = max(candidates,key=lambda value:value[:6])
+    check = getattr(selector, "window_clean", None)
+    selected = None
+    for row in sorted(candidates, key=lambda value:value[:6], reverse=True)[:32]:
+        clip = row[-1]
+        if not callable(check) or check(Path(clip["source"]), clip["start"], clip["duration"], still=clip.get("still", False)) is not False:
+            selected = row
+            break
+    if selected is None and callable(check):
+        # This optional preview should prefer a verified clean still over failing
+        # merely because each candidate crosses a brief promotional insert.
+        for row in sorted(candidates, key=lambda value:value[:6], reverse=True)[:8]:
+            clip = {**row[-1], "still": True, "muted": True, "native_verified": False,
+                    "fallback_reason": "no_clean_continuous_preview"}
+            if check(Path(clip["source"]), clip["start"], clip["duration"], still=True) is not False:
+                selected = (*row[:2], False, *row[3:-1], clip)
+                break
+    if selected is None:
+        raise PipelineError("The available preview windows contain detected promotional/title cards; no clean scene can be selected.")
+    _peak,tier,full,score,_source,_start,result = selected
     return score + (.5 if full else 0) + tier*4, result
 
 
