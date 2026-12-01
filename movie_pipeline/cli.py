@@ -1769,8 +1769,7 @@ def warm(stage: str, part: str, title: str, brief: str, movies: str, work: Path,
         from .gemini import enabled as cloud_enabled
         if cloud_enabled():
             print("Cloud scene advice deferred until the accepted pool is selected.", flush=True)
-        else:
-            if os.getenv("PIPELINE_PHASED", "").lower() != "true":
+        elif os.getenv("PIPELINE_PHASED", "").lower() != "true":
             scenes.describe_trailer(trailer, shots)
         # Extra trailers are fetched in global rounds by the final job, after
         # every title's primary has been fetched. Parallel warm-ups stay primary-only.
