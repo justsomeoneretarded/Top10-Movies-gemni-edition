@@ -1,0 +1,172 @@
+name: Parallel stage transport validation
+on:
+  push:
+    branches: [fix/parallel-production-stages]
+  workflow_dispatch:
+concurrency:
+  group: parallel-stage-validation-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  VIDEO_TITLE: Synthetic stage transport
+  VIDEO_BRIEF: Synthetic model-free transport validation.
+  MOVIE_LIST: Synthetic One (2025); Synthetic Two (2026)
+  VIDEO_TYPE: Movies
+  NARRATOR: Warguy
+  TTS_MODEL: original
+  NARRATION_SPEED: '1.2'
+  VIDEO_MINUTES: Auto
+  TRY_4K: 'true'
+  SCRIPT_MODEL: gemma4:12b
+  GEMINI_FREE_ONLY: 'true'
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests Pillow
+      - name: Install media tools
+        run: bash scripts/install_system_packages.sh ffmpeg
+      - run: python -m scripts.stage_smoke prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixture-sources
+          path: work/stages/sources
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixture-media
+          path: work/stages/source-media
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixture-final
+          path: work/stages/final
+          retention-days: 1
+          if-no-files-found: error
+
+  leader:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests Pillow
+      - name: Install media tools
+        run: bash scripts/install_system_packages.sh ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-sources
+          path: work/stages/sources
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-final
+          path: work/stages/final
+      - run: python -m scripts.stage_smoke voice --part intro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage-voice-intro
+          path: work/stages/voices/intro
+          retention-days: 1
+          if-no-files-found: error
+
+  voices:
+    needs: [prepare, leader]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        part: [film-0, film-1, outro, cta]
+    env:
+      PIPELINE_PART: ${{ matrix.part }}
+      CHECKPOINT_SCOPE: fixture-voice-${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests Pillow
+      - name: Install media tools
+        run: bash scripts/install_system_packages.sh ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-sources
+          path: work/stages/sources
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-final
+          path: work/stages/final
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage-voice-intro
+          path: work/stages/voices/intro
+
+      - run: npm install --prefix .github/actions/resilient-production --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock
+      - name: Real resource guard and independent periodic checkpoints
+        uses: ./.github/actions/resilient-production
+        with:
+          checkpoint-interval-seconds: '3'
+          command-json: '["python3","-m","scripts.runner_guard","--log-dir","work/runner-diagnostics","--","python3","-m","scripts.stage_smoke","voice"]'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage-voice-${{ matrix.part }}
+          path: work/stages/voices/${{ matrix.part }}
+          retention-days: 1
+          if-no-files-found: error
+
+  render:
+    needs: [prepare, leader, voices]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests Pillow
+      - name: Install media tools
+        run: bash scripts/install_system_packages.sh ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-sources
+          path: work/stages/sources
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-final
+          path: work/stages/final
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-media
+          path: work/stages/source-media
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stage-voice-*
+          path: completed-voices
+      - name: Verify source bytes, every voice packet, cue timing and actual AV decode
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m scripts.stage_smoke render
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-stage-transport-report
+          path: stage-smoke-report.json
+          retention-days: 1
+          if-no-files-found: error
+

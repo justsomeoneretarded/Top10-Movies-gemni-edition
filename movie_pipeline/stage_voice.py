@@ -22,7 +22,8 @@ def _factory(reference, cache):
 def _contract(ctx):
     from .voice import selected_tts_model
     files = {}
-    for path in (ctx.work / "speech").glob("voice-backend-*.json"):
+    selected_path = ctx.work / "speech" / ("voice-backend-" + stages.file_hash(ctx.reference)[:20] + ".json")
+    for path in ([selected_path] if selected_path.exists() else []):
         stages.safe_file(path)
         files[path.name] = json.loads(path.read_text())
     from . import cli

@@ -63,7 +63,7 @@ def binding():
                                 Path(os.getenv("VOICE_DIR", "assets/voices")))
     names = ("VIDEO_TITLE", "VIDEO_BRIEF", "MOVIE_LIST", "VIDEO_TYPE", "NARRATOR",
              "NARRATION_SPEED", "VIDEO_MINUTES", "TRY_4K", "SCRIPT_MODEL",
-             "AI_BACKEND", "GEMINI_FREE_ONLY", "GEMINI_TEXT_MODEL", "GEMINI_VISION_MODEL",
+             "REQUESTED_AI_BACKEND", "GEMINI_FREE_ONLY", "GEMINI_TEXT_MODEL", "GEMINI_VISION_MODEL",
              "GEMINI_TTS_MODEL", "GITHUB_RUN_ID", "GITHUB_SHA")
     selection = {name: os.getenv(name, "") for name in names}
     selection["tts_model"] = selected_tts_model()
@@ -210,7 +210,7 @@ def load_prepared(ctx, *, media=False):
                 if file_hash(asset) != row["sha256"] or asset.stat().st_size != row["bytes"]:
                     raise PipelineError("Transferred source video failed its integrity check")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(asset, target)
+                _link(asset, target)
             if (not target.is_file() or file_hash(target) != row["sha256"]
                     or target.stat().st_size != row["bytes"]):
                 raise PipelineError("A verified source artifact is missing or changed; restore the sources stage")

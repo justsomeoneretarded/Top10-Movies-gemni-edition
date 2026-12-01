@@ -144,6 +144,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  REQUESTED_AI_BACKEND: ${{ inputs.ai_backend == 'Local' && 'local' || 'gemini' }}
   PIPELINE_PHASED: 'true'
   STORY_PHASED_RUN: 'true'
 
@@ -250,6 +251,10 @@ jobs:
     timeout-minutes: 60
     continue-on-error: true
     env:
+      CHECKPOINT_SCOPE: 'outline'
+      PIPELINE_STAGE: 'plan'
+      EPISODE_PLAN_CACHE_ONLY: 'false'
+      OLLAMA_STAGE_MODE: 'script'
       VIDEO_TITLE: ${{ inputs.title }}
       VIDEO_BRIEF: ${{ inputs.description }}
       MOVIE_LIST: ${{ inputs.movies }}
@@ -313,10 +318,10 @@ jobs:
         with:
           name: warm-prepare
       - run: tar -xzf warm-prepare.tgz && rm warm-prepare.tgz
-      - name: Prepare local script model
-        run: bash scripts/bootstrap_ollama.sh
-      - name: Plan the episode
-        run: bash scripts/run_logged.sh "Episode plan" python -m movie_pipeline.cli --stage plan
+      - name: Install durable checkpoint helper
+        run: npm install --prefix .github/actions/resilient-production --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock
+      - name: Create optional episode plan
+        uses: ./.github/actions/resilient-production
       - name: Package the plan
         # Never fails: without a plan the script job still writes every section on its own.
         run: |

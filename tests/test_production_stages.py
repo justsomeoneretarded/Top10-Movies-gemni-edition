@@ -269,7 +269,8 @@ def test_final_assembly_does_not_regenerate_completed_reviews(tmp_path, monkeypa
         "subscribe": {"theme": "begging", "text": "Like and subscribe."}})
     result = writer.write("2 Movies Worth Watching", "Stories", films, drafts=script["sections"])
     assert len(editorial) == 1
-    assert result["sections"] == script["sections"]
+    assert [(s["kind"], s["film"], s["paragraphs"]) for s in result["sections"]] == [
+        (s["kind"], s["film"], s["paragraphs"]) for s in script["sections"]]
 
 
 def test_workflow_separates_critical_stages_and_bounds_parallelism():

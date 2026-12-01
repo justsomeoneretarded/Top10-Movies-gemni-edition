@@ -347,8 +347,19 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
     research.selected_kind = content_type
     facts_path = work / "research.json"
     # Research owns cache validation and verified release-date policy migrations.
-    films = research.collect(items, facts_path)
-    films = enrich_availability(films, research, work / "availability")
+    from . import production_stages as stage
+    prepared_path = stage.ROOT / "sources" / "prepared.json"
+    if os.getenv("PIPELINE_PHASED", "").lower() == "true" and prepared_path.is_file():
+        # These facts were verified by this run's source stage with this exact
+        # code and input identity. Re-querying in every worker can change a
+        # title or backend halfway through the episode.
+        prepared_facts = stage.read_packet(prepared_path)
+        if prepared_facts.get("job_key") != work.name or len(prepared_facts.get("films", [])) != len(items):
+            raise PipelineError("Prepared research belongs to a different request.")
+        films = prepared_facts["films"]
+    else:
+        films = research.collect(items, facts_path)
+        films = enrich_availability(films, research, work / "availability")
     notice("Research", f"{len(films)} titles resolved; Wikipedia notes for {sum(1 for f in films if f.get('wiki_summary'))}; "
            f"TMDB stills for {sum(1 for f in films if f.get('backdrops'))}. Elapsed {(time.time()-started)/60:.0f} min.")
     spec = workflow_duration(title, len(items), films)
@@ -1710,9 +1721,10 @@ def warm(stage: str, part: str, title: str, brief: str, movies: str, work: Path,
     from .script import Writer
     started = time.time()
     ctx = setup_run(title, brief, movies, work, output, started)
-    if stage == "script" and os.getenv("PIPELINE_PHASED", "").lower() == "true":
-        from .production_stages import load_prepared
-        load_prepared(ctx)
+    if os.getenv("PIPELINE_PHASED", "").lower() == "true":
+        from .production_stages import ROOT, load_prepared
+        if stage == "script" or (stage == "plan" and (ROOT / "sources" / "prepared.json").is_file()):
+            load_prepared(ctx)
     films = ctx.films
     if stage == "plan":
         (ctx.work / "script-sections").mkdir(parents=True, exist_ok=True)  # packaged even without a plan
@@ -1758,6 +1770,7 @@ def warm(stage: str, part: str, title: str, brief: str, movies: str, work: Path,
         if cloud_enabled():
             print("Cloud scene advice deferred until the accepted pool is selected.", flush=True)
         else:
+            if os.getenv("PIPELINE_PHASED", "").lower() != "true":
             scenes.describe_trailer(trailer, shots)
         # Extra trailers are fetched in global rounds by the final job, after
         # every title's primary has been fetched. Parallel warm-ups stay primary-only.

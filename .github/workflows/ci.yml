@@ -30,6 +30,8 @@ jobs:
           node --test .github/actions/resilient-production/index.test.cjs
           pytest -q tests/test_story_handoff.py tests/test_checkpoint_snapshot.py tests/test_runtime_resilience.py tests/test_gemini_workflow.py
           pytest -q tests/test_quality_recovery_20261130.py tests/test_production.py tests/test_natural_narration.py tests/test_sound_alike.py tests/test_plot_first_script.py tests/test_thumbnail_quality_repair.py --tb=short
+      - name: Validate production and cross-runner workflow graphs
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= -pyflakes= .github/workflows/generate-video.yml .github/workflows/parallel-stages-validation.yml
       - name: Check staged handoffs and parallel checkpoint isolation
         run: |
           node --test .github/actions/resilient-production/index.test.cjs
