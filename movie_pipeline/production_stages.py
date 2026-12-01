@@ -151,7 +151,7 @@ def save_prepared(ctx, values):
             row["asset"] = str(asset)
         media.append(row)
         # Keep actual analysis/identity, not yt-dlp headers, cookies or URLs with credentials.
-        for suffix in (".json", ".shots.json", ".scenes.json", ".dialogue.json"):
+        for suffix in (".json", ".shots.json", ".scenes.json", ".dialogue.json", ".gemini-video.json"):
             source = path.with_suffix(suffix)
             if source.is_file():
                 safe_file(source)
@@ -185,6 +185,23 @@ def load_prepared(ctx, *, media=False):
         if any(original.get(k) != prepared.get(k) for k in ("id", "title", "year", "kind")):
             raise PipelineError("Prepared source title identity changed")
     ctx.films = data["films"]
+    flattened = {str(path) for pool in data["pools"] for path in pool}
+    if flattened != {row.get("path") for row in data.get("media", [])}:
+        raise PipelineError("Source packet media coverage differs from its accepted pool")
+    allowed_sidecars = set()
+    for row in data["media"]:
+        path = Path(row["path"])
+        if (path.parent != Path("work/footage") or path.suffix.lower() not in {".mp4", ".mkv", ".webm"}
+                or not re.fullmatch(r"[0-9a-f]{64}", row.get("sha256", ""))
+                or not isinstance(row.get("bytes"), int) or not 0 < row["bytes"] <= 4 * 1024**3
+                or not isinstance(row.get("inherited"), bool)):
+            raise PipelineError("Invalid prepared media identity")
+        if not row["inherited"] and row.get("asset") != str(ROOT / "source-media" / (row["sha256"] + path.suffix.lower())):
+            raise PipelineError("Invalid prepared media transfer path")
+        allowed_sidecars.update(str(path.with_suffix(suffix)) for suffix in
+            (".json", ".shots.json", ".scenes.json", ".dialogue.json", ".gemini-video.json"))
+    if not set(data.get("sidecars", {})).issubset(allowed_sidecars):
+        raise PipelineError("Prepared analysis path is outside the accepted source pool")
     if media:
         for row in data["media"]:
             target = safe_file(row["path"], required=False)
@@ -303,6 +320,14 @@ def collect_speech(ctx, script):
             from .core import duration
             measured = duration(path)
             cues = row["cues"]
+            import math
+            previous_end = 0.
+            for cue in cues:
+                start, end = float(cue["start"]), float(cue["end"])
+                if not (math.isfinite(start) and math.isfinite(end) and
+                        previous_end - .001 <= start < end <= measured + .12):
+                    raise PipelineError("Transferred caption timing is invalid")
+                previous_end = end
             if any(not 0 <= float(c["start"]) < float(c["end"]) <= measured + .12 for c in cues):
                 raise PipelineError("Transferred caption times fall outside their narration")
             speech[(index, p)], aligned[(index, p)] = path, cues

@@ -25,6 +25,15 @@ def _contract(ctx):
     for path in (ctx.work / "speech").glob("voice-backend-*.json"):
         stages.safe_file(path)
         files[path.name] = json.loads(path.read_text())
+    from . import cli
+    if not files and hasattr(cli, "episode_narrator"):
+        # Lock a local fallback even if Gemini access recovers on a later worker.
+        reference_hash = stages.file_hash(ctx.reference)
+        state = {"version": 1, "reference_sha256": reference_hash,
+                 "backend": "local", "started": True, "reason": "finalized_intro_route"}
+        filename = f"voice-backend-{reference_hash[:20]}.json"
+        save_json(ctx.work / "speech" / filename, state)
+        files[filename] = state
     backend = next((state.get("backend") for state in files.values()), "local")
     if backend not in {"local", "gemini"}:
         raise PipelineError("Narration route was not established")

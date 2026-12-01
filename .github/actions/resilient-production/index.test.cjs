@@ -123,3 +123,24 @@ test('a public tokenizer flag does not redact ordinary prose, while credentials 
   }
   assert.equal(redact('false', { ACCESS_TOKEN: 'false' }), '[REDACTED]');
 });
+
+test('parallel worker checkpoint namespaces never cross restore or retention boundaries', () => {
+  const { checkpointRunId } = require('./index.cjs');
+  const first = checkpointRunId({ GITHUB_RUN_ID: '42', CHECKPOINT_SCOPE: 'voice-film-0' });
+  const second = checkpointRunId({ GITHUB_RUN_ID: '42', CHECKPOINT_SCOPE: 'voice-film-1' });
+  assert.equal(first, '42-voice-film-0');
+  const artifacts = [
+    { name: 'reliable-checkpoint-42-voice-film-0-1-0001' },
+    { name: 'reliable-checkpoint-42-voice-film-0-1-0002' },
+    { name: 'reliable-checkpoint-42-voice-film-0-1-0003' },
+    { name: 'reliable-checkpoint-42-voice-film-1-1-0001' },
+    { name: 'reliable-checkpoint-42-render-1-0001' },
+    { name: 'reliable-checkpoint-42-1-0001' }
+  ];
+  assert.equal(currentSequence(artifacts, first, 1), 3);
+  assert.equal(currentSequence(artifacts, second, 1), 1);
+  assert.equal(previousCheckpoint(artifacts, first, 2).name, artifacts[2].name);
+  assert.deepEqual(removableCheckpoints(artifacts, first, artifacts[2].name), [artifacts[0]]);
+  assert.equal(previousCheckpoint(artifacts, '42-outline', 2), undefined);
+  assert.throws(() => checkpointRunId({ GITHUB_RUN_ID: '42', CHECKPOINT_SCOPE: '../other' }));
+});

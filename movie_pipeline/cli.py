@@ -1724,6 +1724,7 @@ def warm(stage: str, part: str, title: str, brief: str, movies: str, work: Path,
         # Research only: footage and music jobs start from this; the plan job follows.
         from .thumbnail_studio import detect_genre
         parts = {"script_parts": ["intro", "outro", *[f"film-{i}" for i in range(len(films))]],
+                 "voice_parts": ["outro", "cta", *[f"film-{i}" for i in range(len(films))]],
                  "footage_parts": [str(i) for i in range(len(films))],
                  "genre": __import__("movie_pipeline.editorial_policy", fromlist=["explicit_genre"]).explicit_genre(title, brief),
                  # ACE-Step stops any generation after 10 minutes (about 120 s of music on the CPU);
