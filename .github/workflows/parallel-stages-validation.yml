@@ -44,6 +44,12 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          name: fixture-analysis
+          path: work/stages/source-analysis/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: fixture-media
           path: work/stages/source-media
           retention-days: 1
@@ -150,6 +156,10 @@ jobs:
         with:
           name: fixture-final
           path: work/stages/final
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-analysis
+          path: work/stages/source-analysis
       - uses: actions/download-artifact@v4
         with:
           name: fixture-media

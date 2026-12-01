@@ -37,7 +37,8 @@ def prepared(ctx, *, inherited=False):
               "original_primary_paths": [source, source], "original_primaries": {str(source)},
               "shot_sets": [[{"start": 0, "end": 3}]]*2,
               "shot_lookup": {str(source): [{"start": 0, "end": 3}]},
-              "width": 1920, "height": 1080, "quality_report": {}, "sources": []}
+              "width": 1920, "height": 1080, "quality_report": {}, "sources": [],
+              "scene_maps": {}, "gemini_report": {"titles": [], "sources_total": 1, "sources_mapped": 0}}
     stages.save_prepared(ctx, values)
     return source
 
@@ -403,3 +404,26 @@ def test_source_packet_does_not_redact_ordinary_boolean_words(environment, monke
     monkeypatch.setenv("TOKENIZERS_PARALLELISM", "false")
     stages.write_packet(stages.ROOT/"final/prose.json", {"text": "A false accusation."})
     assert stages.read_packet(stages.ROOT/"final/prose.json")["text"] == "A false accusation."
+
+def test_heavy_analysis_is_only_required_by_the_renderer(environment):
+    source = prepared(environment)
+    data = stages.read_packet(stages.ROOT/"sources/prepared.json")
+    descriptor = data["sidecars"][str(source.with_suffix(".gemini-video.json"))]
+    artifact = Path(descriptor["artifact"])
+    assert artifact.is_file() and "windows" not in descriptor
+    artifact.write_text("damaged analysis")
+    # Review writers do not need the transferred embedding/analysis payload.
+    assert stages.load_prepared(environment)["films"] == environment.films
+    with pytest.raises(PipelineError, match="Source-analysis transfer"):
+        stages.load_prepared(environment, media=True)
+
+def test_recovery_scope_keeps_other_cached_jobs_out(environment):
+    from scripts import checkpoint_snapshot as snapshots
+    other = Path("work/jobs")/("0"*20)
+    other.mkdir(parents=True)
+    (other/"script.json").write_text('{"unrelated":true}')
+    (environment.work/"script.json").write_text('{"current":true}')
+    files = snapshots.candidates(Path.cwd(), only_job=environment.work.name)
+    assert files and all(path.parts[2] == environment.work.name for path in files)
+    with pytest.raises(ValueError):
+        snapshots.candidates(Path.cwd(), only_job="../models")

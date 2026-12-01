@@ -338,6 +338,10 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
     run_key = key("pipeline-v23-quality-repairs-evidence-v2", os.getenv("NARRATION_SPEED", "1.2"), title, brief, movies, content_type, narrator, script_model, ai_cache_configuration(), vars(spec), selected_tts_model(), key(reference.read_bytes().hex()))
     work = work / run_key
     work.mkdir(parents=True, exist_ok=True)
+    if os.getenv("PIPELINE_PHASED", "").lower() == "true" and os.getenv("CHECKPOINT_SCOPE"):
+        save_json(Path("work/runner-diagnostics/current-job.json"), {
+            "job_key": work.name, "scope": os.environ["CHECKPOINT_SCOPE"],
+            "run_id": os.getenv("GITHUB_RUN_ID", ""), "commit": os.getenv("GITHUB_SHA", "")})
     output.mkdir(parents=True, exist_ok=True)
     research = Research()
     # An explicit dropdown limits lookup to that medium. Local legacy runs can infer it.

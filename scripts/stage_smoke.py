@@ -20,6 +20,10 @@ from movie_pipeline.core import ffmpeg, duration, save_json, voice_reference, se
 def context():
     work = Path("work/jobs")/("b"*20)
     work.mkdir(parents=True, exist_ok=True)
+    if os.getenv("CHECKPOINT_SCOPE"):
+        save_json(Path("work/runner-diagnostics/current-job.json"), {
+            "job_key": work.name, "scope": os.environ["CHECKPOINT_SCOPE"],
+            "run_id": os.getenv("GITHUB_RUN_ID", ""), "commit": os.getenv("GITHUB_SHA", "")})
     return SimpleNamespace(work=work, films=[
         {"id": 1, "title": "Synthetic One", "year": 2025, "kind": "movie"},
         {"id": 2, "title": "Synthetic Two", "year": 2026, "kind": "movie"}],

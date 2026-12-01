@@ -157,7 +157,16 @@ def save_prepared(ctx, values):
                 safe_file(source)
                 if source.stat().st_size > 16 * 1024 * 1024:
                     raise PipelineError("Oversized source analysis")
-                sidecars[str(source)] = clean_json(json.loads(source.read_text()))
+                # Full description embeddings stay with the renderer. Writers
+                # receive only the small, source-linked scene summaries in films.
+                value = clean_json(json.loads(source.read_text()))
+                encoded = json.dumps(value, ensure_ascii=False, sort_keys=True).encode()
+                content_sha = hashlib.sha256(encoded).hexdigest()
+                artifact = ROOT / "source-analysis" / (content_sha + ".json")
+                safe_file(artifact, required=False).parent.mkdir(parents=True, exist_ok=True)
+                artifact.write_bytes(encoded)
+                sidecars[str(source)] = {"artifact": str(artifact), "sha256": content_sha,
+                                         "bytes": len(encoded)}
     reports = {}
     for report in ctx.work.glob("*.json"):
         if report.name not in {"input.json", "research.json", "script.json"}:
@@ -171,7 +180,8 @@ def save_prepared(ctx, values):
         data[field] = [str(path) for path in values[field]]
     data["original_primaries"] = sorted(values["original_primaries"])
     write_packet(ROOT / "sources" / "prepared.json", data)
-    # A required, harmless file permits an empty extras artifact.
+    # Required harmless indexes permit empty optional transfer artifacts.
+    save_json(ROOT / "source-analysis" / "index.json", {"files": len(sidecars)})
     save_json(ROOT / "source-media" / "index.json", {"files": len([m for m in media if not m["inherited"]])})
     print(f"Prepared {len(media)} verified sources; "
           f"{sum(not m['inherited'] for m in media)} new or refreshed videos need transfer.", flush=True)
@@ -214,8 +224,15 @@ def load_prepared(ctx, *, media=False):
             if (not target.is_file() or file_hash(target) != row["sha256"]
                     or target.stat().st_size != row["bytes"]):
                 raise PipelineError("A verified source artifact is missing or changed; restore the sources stage")
-        for filename, value in data["sidecars"].items():
-            save_json(safe_file(filename, required=False), value)
+        for filename, row in data["sidecars"].items():
+            if (not re.fullmatch(r"[0-9a-f]{64}", row.get("sha256", ""))
+                    or row.get("artifact") != str(ROOT / "source-analysis" / (row["sha256"] + ".json"))
+                    or not isinstance(row.get("bytes"), int) or not 0 < row["bytes"] <= 16 * 1024 * 1024):
+                raise PipelineError("Invalid source-analysis handoff")
+            artifact = safe_file(row["artifact"])
+            if artifact.stat().st_size != row["bytes"] or file_hash(artifact) != row["sha256"]:
+                raise PipelineError("Source-analysis transfer failed its integrity check")
+            save_json(safe_file(filename, required=False), json.loads(artifact.read_text()))
     for filename, value in data["reports"].items():
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.json", filename):
             raise PipelineError("Invalid prepared report name")
