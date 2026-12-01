@@ -1149,6 +1149,7 @@ class Writer:
         if len(package.get("thumbnail_texts", [])) != 3 or any(not isinstance(t, str) or not 1 <= len(t.split()) <= 6 for t in package["thumbnail_texts"]):
             raise PipelineError("Invalid generated thumbnail text.")
         package["thumbnail_concepts"] = self.thumbnail_concepts(title, brief, films, sections)
+        package["thumbnail_version"] = 2
         package["narration_boundary_version"] = 2
         package["script_policy_version"] = SCRIPT_POLICY_VERSION
         package["episode_edit_receipt"] = getattr(self,"_episode_edit_receipt",{"status":"not_run"})
