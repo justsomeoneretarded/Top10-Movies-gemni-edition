@@ -378,7 +378,12 @@ def write_stage_report(output):
         for path in (ROOT / folder).rglob("*.json"):
             files.append(str(path.relative_to(ROOT)))
         reports[folder] = files
-    save_json(output / "production-stages.json", {"version": VERSION,
+    outline_path = Path("work/runner-diagnostics/outline-result.json")
+    try:
+        outline = json.loads(outline_path.read_text())
+    except (OSError, ValueError):
+        outline = {"status": "receipt_unavailable"}
+    save_json(output / "production-stages.json", {"version": VERSION, "optional_outline": outline,
               "binding": binding(), "completed": reports,
               "render_rebuilds_missing_script_or_speech": False})
 

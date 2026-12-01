@@ -427,3 +427,47 @@ def test_recovery_scope_keeps_other_cached_jobs_out(environment):
     assert files and all(path.parts[2] == environment.work.name for path in files)
     with pytest.raises(ValueError):
         snapshots.candidates(Path.cwd(), only_job="../models")
+
+@pytest.mark.parametrize("code,expected", [(0, 0), (23, 0), (143, 143)])
+def test_optional_outline_failure_is_advisory_but_cancellation_is_preserved(tmp_path, code, expected):
+    import subprocess
+    import os
+    root = Path(__file__).resolve().parents[1]
+    scripts = tmp_path/"scripts"
+    scripts.mkdir()
+    (scripts/"produce_guarded.sh").write_text(f"#!/bin/bash\nexit {code}\n")
+    result = subprocess.run(["bash", str(root/"scripts/optional_plan.sh")], cwd=tmp_path,
+                            env={**os.environ, "OPTIONAL_PLAN_SECONDS": "2"},
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == expected, result.stderr
+    if code != 143:
+        receipt = json.loads((tmp_path/"work/runner-diagnostics/outline-result.json").read_text())
+        assert receipt["exit_code"] == code
+        assert receipt["status"] == ("completed" if code == 0 else "unavailable")
+
+
+def test_optional_outline_deadline_finishes_before_hosted_job_timeout(tmp_path):
+    import subprocess
+    import os
+    root = Path(__file__).resolve().parents[1]
+    scripts = tmp_path/"scripts"
+    scripts.mkdir()
+    (scripts/"produce_guarded.sh").write_text("#!/bin/bash\nsleep 30\n")
+    result = subprocess.run(["bash", str(root/"scripts/optional_plan.sh")], cwd=tmp_path,
+                            env={**os.environ, "OPTIONAL_PLAN_SECONDS": "1"},
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0
+    receipt = json.loads((tmp_path/"work/runner-diagnostics/outline-result.json").read_text())
+    assert receipt["exit_code"] == 124 and receipt["status"] == "unavailable"
+    assert "warning" in result.stdout
+
+
+def test_optional_outline_budget_is_inside_the_same_required_resource_guard():
+    workflow=yaml.load((Path(__file__).resolve().parents[1]/".github/workflows/generate-video.yml").read_text(),
+                       Loader=yaml.BaseLoader)
+    plan=workflow["jobs"]["plan"]
+    command=next(s["with"]["command-json"] for s in plan["steps"]
+                 if s.get("name")=="Create optional episode plan")
+    assert json.loads(command) == ["python", "-m", "scripts.runner_guard", "--log-dir",
+                                  "work/runner-diagnostics", "--", "bash", "scripts/optional_plan.sh"]
+    assert int(plan["env"]["OPTIONAL_PLAN_SECONDS"]) < int(plan["timeout-minutes"])*60

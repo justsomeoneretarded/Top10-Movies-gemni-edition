@@ -205,7 +205,7 @@ def test_external_image_needs_corroboration_beyond_a_popular_name():
 def test_primary_warmup_concurrency_is_conservative():
     import yaml
     workflow=yaml.load(Path(".github/workflows/generate-video.yml").read_text(),Loader=yaml.BaseLoader)
-    assert workflow["jobs"]["footage"]["strategy"]["max-parallel"]=="2"
+    assert workflow["jobs"]["footage"]["strategy"]["max-parallel"]=="${{ inputs.ai_backend == 'Local' && 2 || 1 }}"
 
 def test_poster_tagline_and_release_date_are_not_clean_photos(monkeypatch):
     from PIL import Image

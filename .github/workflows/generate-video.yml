@@ -248,13 +248,14 @@ jobs:
     # The episode plan (promise, hooks, anchors) that every script section follows.
     needs: [prepare, sources]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     continue-on-error: true
     env:
       CHECKPOINT_SCOPE: 'outline'
       PIPELINE_STAGE: 'plan'
       EPISODE_PLAN_CACHE_ONLY: 'false'
       OLLAMA_STAGE_MODE: 'script'
+      OPTIONAL_PLAN_SECONDS: '2700'
       VIDEO_TITLE: ${{ inputs.title }}
       VIDEO_BRIEF: ${{ inputs.description }}
       MOVIE_LIST: ${{ inputs.movies }}
@@ -322,6 +323,8 @@ jobs:
         run: npm install --prefix .github/actions/resilient-production --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock
       - name: Create optional episode plan
         uses: ./.github/actions/resilient-production
+        with:
+          command-json: '["python","-m","scripts.runner_guard","--log-dir","work/runner-diagnostics","--","bash","scripts/optional_plan.sh"]'
       - name: Package the plan
         # Never fails: without a plan the script job still writes every section on its own.
         run: |
@@ -329,7 +332,7 @@ jobs:
           dirs=(work/jobs/*/script-sections)
           if [ ${#dirs[@]} -eq 0 ]; then mkdir -p work/jobs/no-plan/script-sections; dirs=(work/jobs/no-plan/script-sections); fi
           touch "$GEMINI_USAGE_REPORT"
-          tar -czf warm-plan.tgz "${dirs[@]}" "$GEMINI_USAGE_REPORT" "$GEMINI_PREFLIGHT_REPORT"
+          tar -czf warm-plan.tgz "${dirs[@]}" work/runner-diagnostics/outline-result.json "$GEMINI_USAGE_REPORT" "$GEMINI_PREFLIGHT_REPORT"
       - uses: actions/upload-artifact@v4
         with:
           name: warm-plan

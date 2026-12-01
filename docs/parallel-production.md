@@ -10,6 +10,7 @@ models, reference voice, pacing, source quality, captions and final checks.
 3. Independent review writers run up to four at a time locally. Gemini writers
    run one at a time and retain their existing free-tier rate/attempt limits.
    A failed optional outline cannot skip writers or restart planning in every worker.
+   Its 45-minute process budget returns an advisory result before the hosted job timeout.
 4. One editorial job assembles completed drafts and freezes the reviewed episode,
    rank announcements and packaging before speech. Soft runtime/depth guidance
    happens before recording; narration is never discarded for a later clock rewrite.
