@@ -529,6 +529,10 @@ class Writer:
         cache = self.cache_dir / f"{key('episode-plan-v6-grounded', self.model, title, brief, [plan_facts(f) for f in films])}.json" if self.cache_dir else None
         if cache and cache.exists():
             return json.loads(cache.read_text())
+        # Section workers may use an optional outline but never restart it.
+        # The ordinary, unstaged Writer API retains its existing behavior.
+        if os.getenv("EPISODE_PLAN_CACHE_ONLY", "").lower() == "true":
+            return {}
         entry = {"type": "object", "properties": {
             "rank": {"type": "integer"}, "hook": {"type": "string"}, "angle": {"type": "string"},
             "standout_facts": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
@@ -976,7 +980,7 @@ class Writer:
         return concepts
 
     def write(self, title: str, brief: str, films: list[dict], word_scale: float = 1.0, target_seconds: float = 540, trailer_seconds: float = 0,
-              only: set[str] | None = None, automatic: bool = False) -> dict:
+              only: set[str] | None = None, automatic: bool = False, drafts: list[dict] | None = None) -> dict:
         """Write the whole script, or (with ``only``) just some sections to warm the cache in parallel jobs.
 
         Section names for ``only``: "intro", "outro" and "film-<index>" (0 is number one).
@@ -988,63 +992,74 @@ class Writer:
         plan = self.plan(title, brief, films)
         weights = [1.0] * len(films)  # ranks do not prescribe review depth
         sections = []
-        intro_facts = _intro_facts(title, brief, films)
-        for name, source in (("opening_hook_idea", "opening_hook"), ("open_loop_idea", "open_loop"), ("list_angle", "angle"), ("video_promise", "promise")):
-            if plan.get(source):
-                intro_facts[name] = plan[source]
-        wanted = (lambda name: only is None or name in only)
-        if wanted("intro"):
-            intro = self.narration(title, brief, OPENING, intro_facts, opening_words)
-            intro, intro_delivery = self.edit(title, brief, "the opening hook", intro_facts, intro, opening=True, kind="intro")
-            sections.append({"kind": "intro", "film": 0, "paragraphs": intro, "delivery": intro_delivery})
-        for index in reversed(range(len(films))):
-            if not wanted(f"film-{index}"):
-                continue
-            print(f"Script: #{index+1} {films[index]['title']}", flush=True)
-            facts = narration_material(film_facts(films[index]))
-            facts["rank"] = index + 1
-            facts["other_titles"] = [film["title"] for i, film in enumerate(films) if i != index]
-            if plan.get("entries", {}).get(str(index + 1)):
-                facts["episode_plan"] = {
-                    name: remove_credit_sentences(value) if isinstance(value, list) else story_text(value)
-                    for name, value in plan["entries"][str(index + 1)].items()
-                    if name in {"hook", "standout_facts", "standout_scene"} and isinstance(value, (str, list))}
-            words = max(1, round(per_film * weights[index]))
-            facts["planning_words"] = words
-            paragraphs = []
-            # Bound each model request so long runtimes do not exceed its output limit.
-            chunks = max(1, (words + 239) // 240)
-            for part in range(chunks):
-                label = f"rank {index+1}: {films[index]['title']}"
-                if chunks > 1:
-                    label += f" (part {part+1} of {chunks}; cover a distinct aspect without repeating earlier points)"
-                context = {**facts, "previous_narration_context": paragraphs[-2:]} if paragraphs else facts
-                paragraphs.extend(self.narration(title, brief, label, context, round(words/chunks)))
-            if paragraphs:
-                paragraphs[0] = short_rank_opening(paragraphs[0], index+1, films[index]["title"])
-            paragraphs, delivery = self.edit(title, brief, f"the review of {films[index]['title']} at rank {index+1}", facts,
-                                             paragraphs, rank=index+1, kind="film")
-            if paragraphs:
-                paragraphs[0] = short_rank_opening(paragraphs[0], index+1, films[index]["title"])
-            available = availability[index]
-            if available:
-                paragraphs.append(available)
-                delivery = [*delivery, "normal"]
-            sections.append({"kind": "film", "film": index, "paragraphs": paragraphs, "availability_text": available, "delivery": delivery, "automatic_runtime": automatic, "planning_words": words})
-        if only is not None:
-            if "outro" in only:
-                outro_facts = {"topic": title, "titles": [film["title"] for film in films],
-                               "comment_question": versus_question(films, title)}
-                outro = self.narration(title, brief, CLOSING, outro_facts, closing_words)
-                outro, outro_delivery = self.edit(title, brief, "the closing goodbye", outro_facts, outro, closing=True, kind="outro")
-                sections.append({"kind": "outro", "film": 0, "paragraphs": outro, "delivery": outro_delivery})
-            from .packaging import refresh_availability
-            return refresh_availability({"sections": sections, "package": {}, "partial": sorted(only)}, films)
-        outro_facts = {"topic": title, "titles": [film["title"] for film in films],
-                       "comment_question": versus_question(films, title)}
-        outro = self.narration(title, brief, CLOSING, outro_facts, closing_words)
-        outro, outro_delivery = self.edit(title, brief, "the closing goodbye", outro_facts, outro, closing=True, kind="outro")
-        sections.append({"kind": "outro", "film": 0, "paragraphs": outro, "delivery": outro_delivery})
+        if drafts is None:
+            intro_facts = _intro_facts(title, brief, films)
+            for name, source in (("opening_hook_idea", "opening_hook"), ("open_loop_idea", "open_loop"), ("list_angle", "angle"), ("video_promise", "promise")):
+                if plan.get(source):
+                    intro_facts[name] = plan[source]
+            wanted = (lambda name: only is None or name in only)
+            if wanted("intro"):
+                intro = self.narration(title, brief, OPENING, intro_facts, opening_words)
+                intro, intro_delivery = self.edit(title, brief, "the opening hook", intro_facts, intro, opening=True, kind="intro")
+                sections.append({"kind": "intro", "film": 0, "paragraphs": intro, "delivery": intro_delivery})
+            for index in reversed(range(len(films))):
+                if not wanted(f"film-{index}"):
+                    continue
+                print(f"Script: #{index+1} {films[index]['title']}", flush=True)
+                facts = narration_material(film_facts(films[index]))
+                facts["rank"] = index + 1
+                facts["other_titles"] = [film["title"] for i, film in enumerate(films) if i != index]
+                if plan.get("entries", {}).get(str(index + 1)):
+                    facts["episode_plan"] = {
+                        name: remove_credit_sentences(value) if isinstance(value, list) else story_text(value)
+                        for name, value in plan["entries"][str(index + 1)].items()
+                        if name in {"hook", "standout_facts", "standout_scene"} and isinstance(value, (str, list))}
+                words = max(1, round(per_film * weights[index]))
+                facts["planning_words"] = words
+                paragraphs = []
+                # Bound each model request so long runtimes do not exceed its output limit.
+                chunks = max(1, (words + 239) // 240)
+                for part in range(chunks):
+                    label = f"rank {index+1}: {films[index]['title']}"
+                    if chunks > 1:
+                        label += f" (part {part+1} of {chunks}; cover a distinct aspect without repeating earlier points)"
+                    context = {**facts, "previous_narration_context": paragraphs[-2:]} if paragraphs else facts
+                    paragraphs.extend(self.narration(title, brief, label, context, round(words/chunks)))
+                if paragraphs:
+                    paragraphs[0] = short_rank_opening(paragraphs[0], index+1, films[index]["title"])
+                paragraphs, delivery = self.edit(title, brief, f"the review of {films[index]['title']} at rank {index+1}", facts,
+                                                 paragraphs, rank=index+1, kind="film")
+                if paragraphs:
+                    paragraphs[0] = short_rank_opening(paragraphs[0], index+1, films[index]["title"])
+                available = availability[index]
+                if available:
+                    paragraphs.append(available)
+                    delivery = [*delivery, "normal"]
+                sections.append({"kind": "film", "film": index, "paragraphs": paragraphs, "availability_text": available, "delivery": delivery, "automatic_runtime": automatic, "planning_words": words})
+            if only is not None:
+                if "outro" in only:
+                    outro_facts = {"topic": title, "titles": [film["title"] for film in films],
+                                   "comment_question": versus_question(films, title)}
+                    outro = self.narration(title, brief, CLOSING, outro_facts, closing_words)
+                    outro, outro_delivery = self.edit(title, brief, "the closing goodbye", outro_facts, outro, closing=True, kind="outro")
+                    sections.append({"kind": "outro", "film": 0, "paragraphs": outro, "delivery": outro_delivery})
+                from .packaging import refresh_availability
+                return refresh_availability({"sections": sections, "package": {}, "partial": sorted(only)}, films)
+            outro_facts = {"topic": title, "titles": [film["title"] for film in films],
+                           "comment_question": versus_question(films, title)}
+            outro = self.narration(title, brief, CLOSING, outro_facts, closing_words)
+            outro, outro_delivery = self.edit(title, brief, "the closing goodbye", outro_facts, outro, closing=True, kind="outro")
+            sections.append({"kind": "outro", "film": 0, "paragraphs": outro, "delivery": outro_delivery})
+        else:
+            if only is not None:
+                raise PipelineError("Draft assembly cannot also request partial generation.")
+            sections = deepcopy(drafts)
+            expected = [("intro", 0), *[("film", i) for i in reversed(range(len(films)))], ("outro", 0)]
+            if ([(section.get("kind"), section.get("film")) for section in sections] != expected
+                    or any(not section.get("paragraphs") or
+                           any(not isinstance(text, str) or not text.strip() for text in section["paragraphs"])
+                           for section in sections)):
+                raise PipelineError("All completed section drafts are required before final editing.")
         for index, line in self.bridges(title, brief, films, sections).items():
             for section in sections:
                 if section.get("kind") == "film" and section.get("film") == index:
