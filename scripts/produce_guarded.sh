@@ -46,5 +46,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # The server must start inside the same resource boundary as its clients.
-bash scripts/bootstrap_ollama.sh
+case "${OLLAMA_STAGE_MODE:-script}" in
+  off) ;;
+  serve-only) bash scripts/bootstrap_ollama.sh --serve-only ;;
+  script) bash scripts/bootstrap_ollama.sh ;;
+  *) echo "Invalid Ollama stage mode" >&2; exit 2 ;;
+esac
 bash scripts/run_logged.sh "Production" python -m movie_pipeline.cli

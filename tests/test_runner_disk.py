@@ -77,18 +77,29 @@ def test_missing_download_directory_uses_existing_parent(tmp_path):
 def test_all_model_setup_jobs_prepare_disk_before_caches_or_installs():
     import yaml
     workflow=yaml.load(Path(".github/workflows/generate-video.yml").read_text(),Loader=yaml.BaseLoader)
-    for name in ("plan","script","footage","produce"):
+    stages={"plan":"plan","script":"script","footage":"footage","sources":"produce",
+            "finalize":"script","voice-leader":"produce","voice":"produce","produce":"produce"}
+    for name, disk_stage in stages.items():
         steps=workflow["jobs"][name]["steps"]
-        guard=next(i for i,s in enumerate(steps) if s.get("run")==f"python3 -m scripts.runner_disk --stage {name}")
+        guard=next(i for i,s in enumerate(steps) if s.get("run")==f"python3 -m scripts.runner_disk --stage {disk_stage}")
         setup=next(i for i,s in enumerate(steps) if s.get("uses","").startswith("actions/setup-python"))
         assert guard<setup
         assert "zstd" in next(s["run"] for s in steps if s.get("name")=="System dependencies")
-    steps=workflow["jobs"]["script"]["steps"]
-    restore=next(i for i,s in enumerate(steps) if s.get("name")=="Restore voice model cache")
-    guard=next(i for i,s in enumerate(steps) if s.get("name")=="Keep script-model space before optional voice setup")
-    install=next(i for i,s in enumerate(steps) if s.get("name")=="Install the voice model")
-    assert restore<guard<install
-    assert "--optional-voice" in steps[guard]["run"]
+        for index, step in enumerate(steps):
+            if step.get("uses","").startswith("actions/cache") or "pip install" in step.get("run",""):
+                assert guard<index
+    script=workflow["jobs"]["script"]
+    assert script["env"]["VOICE_WARM"]=="false"
+    assert not any(s.get("name")=="Install the voice model" for s in script["steps"])
+    for name in ("voice-leader","voice"):
+        steps=workflow["jobs"][name]["steps"]
+        guard=next(i for i,s in enumerate(steps) if s.get("run")=="python3 -m scripts.runner_disk --stage produce")
+        restore=next(i for i,s in enumerate(steps) if s.get("name")=="Restore model cache")
+        install=next(i for i,s in enumerate(steps) if s.get("name")=="Install CPU speech and verification dependencies")
+        assert guard<restore<install
+        assert "--optional-voice" not in steps[guard]["run"]
+        assert workflow["jobs"][name]["env"]["TTS_MODEL"]=="${{ inputs.tts_model || 'original' }}"
+
 
 def test_footage_starts_same_bounded_installer_without_pulling_script_model():
     import yaml
