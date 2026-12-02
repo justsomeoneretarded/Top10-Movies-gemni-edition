@@ -7,10 +7,10 @@
   "tts_model": "original",
   "duration_minutes": "Auto",
   "try_4k": true,
-  "request_id": "recovered-watchlists-20261130161004Z-Top10-Movies-gemni-edition",
-  "batch_id": "recovered-watchlists-20261130161004Z",
+  "request_id": "parallel-stages-20261202-must-see-movies",
+  "batch_id": "parallel-stages-validation-20261202",
   "input_set": 5,
-  "previous_batch_id": "five-watchlists-20261129T202728Z",
-  "restart_of_run": 46306840863,
-  "validated_code_commit": "54be9e8114f14c4d41bb3bf71c750082a7defd40"
+  "previous_batch_id": "recovered-watchlists-20261130161004Z",
+  "restart_of_run": 46469433473,
+  "validated_code_commit": "479755bdd32f3e7a9493c71a8bf0bf7dbea4b171"
 }

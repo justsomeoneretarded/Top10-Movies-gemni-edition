@@ -106,10 +106,10 @@ def test_job_scoping_rejects_traversal_and_does_not_depend_on_first_128_jobs(pre
 def test_preparation_and_final_production_share_quality_and_free_only_settings():
     import yaml
     config = yaml.load(Path(".github/workflows/generate-video.yml").read_text(), Loader=yaml.BaseLoader)
-    story, produce = config["jobs"]["story"], config["jobs"]["produce"]
-    assert "footage" in story["needs"] and "story" in produce["needs"]
-    assert "needs.story.result == 'success'" in produce["if"]
-    assert story["env"]["PIPELINE_STAGE"] == "story"
+    story, produce = config["jobs"]["sources"], config["jobs"]["produce"]
+    assert "footage" in story["needs"] and "finalize" in produce["needs"] and "voice" in produce["needs"]
+    assert "needs.voice.result == 'success'" in produce["if"]
+    assert story["env"]["PRODUCTION_PHASE"] == "sources"
     assert "STORY_HANDOFF_REQUIRED" in produce["env"]
     for key in ("TTS_MODEL", "SCRIPT_MODEL", "NARRATOR", "NARRATION_SPEED", "TRY_4K",
                 "GEMINI_FREE_ONLY", "GEMINI_TEXT_MODEL", "GEMINI_VISION_MODEL"):

@@ -24,7 +24,7 @@ def test_backend_choice_secret_alias_and_models_reach_every_pipeline_job():
     assert dispatch["default"] == "Gemini with local fallback"
     assert data["on"]["workflow_call"]["inputs"]["ai_backend"] == {
         "type": "string", "default": "Gemini with local fallback"}
-    for name in ("prepare", "plan", "script", "footage", "story", "produce"):
+    for name in ("prepare", "plan", "script", "footage", "sources", "finalize", "voice-leader", "voice", "produce"):
         job = data["jobs"][name]
         env = job["env"]
         assert env["AI_BACKEND"] == "${{ inputs.ai_backend == 'Local' && 'local' || 'gemini' }}"
@@ -43,11 +43,12 @@ def test_backend_choice_secret_alias_and_models_reach_every_pipeline_job():
         assert "GEMINI_MAX_REQUESTS" in env and "GEMINI_MAX_VIDEO_SECONDS" in env
         assert env["GEMINI_USAGE_REPORT"].startswith("work/gemini-usage-")
         probes = [i for i, step in enumerate(job["steps"]) if step.get("run") == "python -m scripts.gemini_preflight"]
-        assert len(probes) == 1
+        assert len(probes) == (0 if name in {"voice", "voice-leader"} else 1)
         for i, step in enumerate(job["steps"]):
             command = step.get("run", "")
             if "bootstrap_ollama.sh" in command or "pip install torch==" in command:
-                assert probes[0] < i
+                if probes:
+                    assert probes[0] < i
             assert "${{ inputs." not in command
         upload = next(step for step in job["steps"] if step.get("name") == "Bounded Gemini usage and capability diagnostics")
         assert upload["if"] == "always() && !cancelled()"
@@ -186,14 +187,17 @@ def test_bootstrap_keeps_cloud_model_download_lazy_and_local_route_eager(tmp_pat
 
 def test_free_api_work_is_not_fanned_out_across_warm_jobs():
     jobs = workflow()["jobs"]
-    assert jobs["plan"]["if"] == "${{ inputs.ai_backend == 'Local' }}"
-    assert jobs["script"]["if"] == "${{ inputs.ai_backend == 'Local' }}"
+    # Discovery/accepted video review, optional planning, writing, final
+    # editing and rendering use successive API phases. Local workers may fan out.
+    assert jobs["plan"]["needs"] == ["prepare", "sources"]
+    assert "sources" in jobs["script"]["needs"] and "plan" in jobs["script"]["needs"]
+    assert jobs["script"]["strategy"]["max-parallel"] == "${{ inputs.ai_backend == 'Local' && 4 || 1 }}"
+    assert jobs["footage"]["strategy"]["max-parallel"] == "${{ inputs.ai_backend == 'Local' && 2 || 1 }}"
     assert jobs["footage"]["env"]["SCENE_DESCRIPTIONS"] == "${{ inputs.ai_backend == 'Local' && 'true' || 'false' }}"
-    assert jobs["story"]["if"] == "${{ !cancelled() && inputs.ai_backend != 'Local' }}"
-    assert jobs["produce"]["if"] == "${{ !cancelled() && (inputs.ai_backend == 'Local' || needs.story.result == 'success') }}"
-    assert "story" in jobs["produce"]["needs"]
-    assert jobs["footage"]["strategy"]["max-parallel"] == "2"
-    for name in ("prepare", "plan", "script", "footage", "story", "produce"):
+    assert jobs["script"]["env"]["VOICE_WARM"] == "false"
+    assert "voice" in jobs["produce"]["needs"]
+    assert "needs.voice.result == 'success'" in jobs["produce"]["if"]
+    for name in ("prepare", "plan", "script", "footage", "sources", "finalize", "voice-leader", "voice", "produce"):
         assert jobs[name]["env"]["GEMINI_MIN_INTERVAL_SECONDS"] == "${{ vars.GEMINI_MIN_INTERVAL_SECONDS || '12' }}"
 
 

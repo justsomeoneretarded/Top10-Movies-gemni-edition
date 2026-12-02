@@ -369,7 +369,17 @@ def main():
         if args.mode == "create":
             if args.output is None:
                 parser.error("create requires --output")
-            manifest = create_snapshot(args.workspace, args.output)
+            scope = os.getenv("CHECKPOINT_SCOPE", "")
+            selected_job = None
+            if scope:
+                marker = json.loads(regular_read(args.workspace,
+                    PurePosixPath("work/runner-diagnostics/current-job.json"), 4096))
+                if (marker.get("scope") != scope or marker.get("run_id") != os.getenv("GITHUB_RUN_ID", "")
+                        or marker.get("commit") != os.getenv("GITHUB_SHA", "")
+                        or not JOB.fullmatch(str(marker.get("job_key", "")))):
+                    raise ValueError("invalid_current_job")
+                selected_job = marker["job_key"]
+            manifest = create_snapshot(args.workspace, args.output, only_job=selected_job)
             print(json.dumps({"selected_count": manifest["selected_count"], "selected_bytes": manifest["selected_bytes"]}))
         else:
             if args.archive is None:

@@ -36,8 +36,14 @@ function warning(kind) {
   catch { process.stdout.write('::warning::' + message + '\n'); }
 }
 
+function checkpointRunId(environment = process.env) {
+  const scope = environment.CHECKPOINT_SCOPE || '';
+  if (scope && !/^[a-z][a-z0-9-]{0,63}$/.test(scope)) throw new Error('invalid_checkpoint_scope');
+  return String(environment.GITHUB_RUN_ID || '') + (scope ? '-' + scope : '');
+}
+
 function parseName(name, runId) {
-  const match = /^reliable-checkpoint-(\d+)-(\d+)-(\d+)$/.exec(name || '');
+  const match = /^reliable-checkpoint-(\d+(?:-[a-z][a-z0-9-]{0,63})?)-(\d+)-(\d+)$/.exec(name || '');
   if (!match || match[1] !== String(runId)) return null;
   const attempt = Number(match[2]), sequence = Number(match[3]);
   if (!Number.isSafeInteger(attempt) || !Number.isSafeInteger(sequence)) return null;
@@ -204,10 +210,10 @@ async function snapshot(python, log) {
     const archive = path.join(temporary, 'snapshot.tar.gz');
     await runBounded(python, ['-m', 'scripts.checkpoint_snapshot', 'create', '--output', archive], 45000);
     const sequence = String(++snapshot.sequence).padStart(4, '0');
-    const name = 'reliable-checkpoint-' + process.env.GITHUB_RUN_ID + '-' +
+    const name = 'reliable-checkpoint-' + checkpointRunId() + '-' +
       process.env.GITHUB_RUN_ATTEMPT + '-' + sequence;
     await callWorker({ operation: 'upload', name, archive, directory: temporary,
-      runId: process.env.GITHUB_RUN_ID }, temporary);
+      runId: checkpointRunId() }, temporary);
     process.stdout.write('Recovery checkpoint uploaded (' + name + ').\n');
   } catch { warning('upload unavailable'); }
   finally { if (temporary) { try { fs.rmSync(temporary, { recursive: true, force: true }); } catch { /* optional cleanup */ } } }
@@ -220,7 +226,7 @@ async function restore(python) {
     if (!runtimeAvailable()) { warning('restore unavailable'); return; }
     temporary = tempDirectory();
     const result = await callWorker({ operation: 'restore', directory: temporary,
-      runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT }, temporary);
+      runId: checkpointRunId(), attempt: process.env.GITHUB_RUN_ATTEMPT }, temporary);
     if (!result.restored) {
       process.stdout.write('No earlier-attempt recovery checkpoint in this workflow run.\n');
       return;
@@ -244,13 +250,13 @@ async function runProduction(python, intervalSeconds, command = null) {
   log.append('Guarded production starting; checkpoint artifacts are best effort.\n');
   // Persist already-warmed state before the long process starts. An immediate
   // host loss can still predate the first upload; no in-process hook can fix that.
-  // Sequential preparation and render jobs share the same run/attempt.
-  // Continue numbering instead of colliding with the preparation snapshots.
+  // Continue this stage's numbering. Other parallel stages have independent
+  // prefixes and retention pools, so no worker can overwrite or delete theirs.
   if (runtimeAvailable()) {
     const temporary = tempDirectory();
     try {
       const result = await callWorker({ operation: 'sequence',
-        runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT }, temporary);
+        runId: checkpointRunId(), attempt: process.env.GITHUB_RUN_ATTEMPT }, temporary);
       if (Number.isSafeInteger(result.sequence) && result.sequence >= 0) {
         snapshot.sequence = Math.max(snapshot.sequence, result.sequence);
       }
@@ -327,7 +333,7 @@ async function main() {
   return runProduction(python, interval, command);
 }
 
-module.exports = { redact, parseName, sortCheckpoints, currentSequence, previousCheckpoint, removableCheckpoints,
+module.exports = { checkpointRunId, redact, parseName, sortCheckpoints, currentSequence, previousCheckpoint, removableCheckpoints,
   BoundedLog, runBounded, signalCode, runProduction, callWorker };
 
 if (require.main === module) {

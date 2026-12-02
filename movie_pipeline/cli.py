@@ -338,6 +338,10 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
     run_key = key("pipeline-v23-quality-repairs-evidence-v2", os.getenv("NARRATION_SPEED", "1.2"), title, brief, movies, content_type, narrator, script_model, ai_cache_configuration(), vars(spec), selected_tts_model(), key(reference.read_bytes().hex()))
     work = work / run_key
     work.mkdir(parents=True, exist_ok=True)
+    if os.getenv("PIPELINE_PHASED", "").lower() == "true" and os.getenv("CHECKPOINT_SCOPE"):
+        save_json(Path("work/runner-diagnostics/current-job.json"), {
+            "job_key": work.name, "scope": os.environ["CHECKPOINT_SCOPE"],
+            "run_id": os.getenv("GITHUB_RUN_ID", ""), "commit": os.getenv("GITHUB_SHA", "")})
     output.mkdir(parents=True, exist_ok=True)
     research = Research()
     # An explicit dropdown limits lookup to that medium. Local legacy runs can infer it.
@@ -347,8 +351,19 @@ def setup_run(title: str, brief: str, movies: str, work: Path, output: Path, sta
     research.selected_kind = content_type
     facts_path = work / "research.json"
     # Research owns cache validation and verified release-date policy migrations.
-    films = research.collect(items, facts_path)
-    films = enrich_availability(films, research, work / "availability")
+    from . import production_stages as stage
+    prepared_path = stage.ROOT / "sources" / "prepared.json"
+    if os.getenv("PIPELINE_PHASED", "").lower() == "true" and prepared_path.is_file():
+        # These facts were verified by this run's source stage with this exact
+        # code and input identity. Re-querying in every worker can change a
+        # title or backend halfway through the episode.
+        prepared_facts = stage.read_packet(prepared_path)
+        if prepared_facts.get("job_key") != work.name or len(prepared_facts.get("films", [])) != len(items):
+            raise PipelineError("Prepared research belongs to a different request.")
+        films = prepared_facts["films"]
+    else:
+        films = research.collect(items, facts_path)
+        films = enrich_availability(films, research, work / "availability")
     notice("Research", f"{len(films)} titles resolved; Wikipedia notes for {sum(1 for f in films if f.get('wiki_summary'))}; "
            f"TMDB stills for {sum(1 for f in films if f.get('backdrops'))}. Elapsed {(time.time()-started)/60:.0f} min.")
     spec = workflow_duration(title, len(items), films)
@@ -412,7 +427,11 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
     from .voice import Narrator, captions
 
     ctx = setup_run(title, brief, movies, work, output, started)
-    story_ready = os.getenv("STORY_HANDOFF_REQUIRED", "").lower() == "true"
+    from . import production_stages as stage
+    phase = os.getenv("PRODUCTION_PHASE", "produce")
+    if phase not in {"produce", "sources", "finalize", "voice", "render"}:
+        raise PipelineError("Unknown production phase")
+    story_ready = phase == "produce" and os.getenv("STORY_HANDOFF_REQUIRED", "").lower() == "true"
     if story_ready:
         from scripts.story_handoff import validate_ready
         story_receipt = validate_ready(ctx.work)
@@ -423,119 +442,94 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
     items, content_type, ceiling, spec = ctx.items, ctx.content_type, ctx.ceiling, ctx.spec
     max_beat, expected_breaks, narrator, reference = ctx.max_beat, ctx.expected_breaks, ctx.narrator, ctx.reference
     script_model, work, research, films = ctx.script_model, ctx.work, ctx.research, ctx.films
-    trailers = []
-    shot_sets = []
-    print("Footage round 1: fetch a primary trailer for every title.", flush=True)
-    for film in films:
-        print(f"Footage: {film['title']}", flush=True)
-        trailer = download(film, Path("work/footage"))
-        trailers.append(trailer)
-        shot_sets.append(analyse(trailer, trailer.with_suffix(".shots.json")))
+    if phase in {"finalize", "voice", "render"}:
+        prepared = stage.load_prepared(ctx, media=phase == "render")
+        films = ctx.films
+        trailers = prepared["trailers"]
+        shot_sets = prepared["shot_sets"]
+        original_primary_paths = prepared["original_primary_paths"]
+        original_primaries = prepared["original_primaries"]
+        sources = prepared["sources"]
+        pools = prepared["pools"]
+        shot_lookup = prepared["shot_lookup"]
+        width = prepared["width"]
+        height = prepared["height"]
+        quality_report = prepared["quality_report"]
+        scene_maps = prepared["scene_maps"]
+        gemini_report = prepared["gemini_report"]
+        os.environ["VIDEO_RESOLUTION"] = f"{width}x{height}"
+        save_json(output / "gemini-edit-report.json", gemini_report)
+    else:
+        trailers = []
+        shot_sets = []
+        print("Footage round 1: fetch a primary trailer for every title.", flush=True)
+        for film in films:
+            print(f"Footage: {film['title']}", flush=True)
+            trailer = download(film, Path("work/footage"))
+            trailers.append(trailer)
+            shot_sets.append(analyse(trailer, trailer.with_suffix(".shots.json")))
 
-    original_primary_paths = list(trailers)
-    original_primaries = {str(path) for path in trailers}
-    initial_sources = inspect_sources(trailers)
-    sources = list(initial_sources)
-    # A provisional canvas guides discovery only; final size follows the full pool.
-    width, height = choose_output_size(sources, ceiling)
-    pools = [[trailer] for trailer in trailers]
-    shot_lookup = {str(trailer): shots for trailer, shots in zip(trailers, shot_sets)}
-    for i, source in enumerate(sources):
-        source.update(film=films[i]["title"], role="primary")
-    from . import gemini as _gemini, gemini_editing
-    from .resource_budget import DownloadBudget, seed_sources
-    seed_sources(Path("work/footage"),trailers)
-    download_budget = DownloadBudget()
-    workers = max(1, min(3, int(os.getenv("FOOTAGE_WORKERS", "2") or 2)))
-    for round_number in (2, 3, 4, 5):
-        print(f"Footage round {round_number}: optional extra trailers and clips, {workers} titles at a time, "
-              "after the previous round finishes for all titles.", flush=True)
+        original_primary_paths = list(trailers)
+        original_primaries = {str(path) for path in trailers}
+        initial_sources = inspect_sources(trailers)
+        sources = list(initial_sources)
+        # A provisional canvas guides discovery only; final size follows the full pool.
+        width, height = choose_output_size(sources, ceiling)
+        pools = [[trailer] for trailer in trailers]
+        shot_lookup = {str(trailer): shots for trailer, shots in zip(trailers, shot_sets)}
+        for i, source in enumerate(sources):
+            source.update(film=films[i]["title"], role="primary")
+        from . import gemini as _gemini, gemini_editing
+        from .resource_budget import DownloadBudget, seed_sources
+        seed_sources(Path("work/footage"),trailers)
+        download_budget = DownloadBudget()
+        workers = max(1, min(3, int(os.getenv("FOOTAGE_WORKERS", "2") or 2)))
+        for round_number in (2, 3, 4, 5):
+            print(f"Footage round {round_number}: optional extra trailers and clips, {workers} titles at a time, "
+                  "after the previous round finishes for all titles.", flush=True)
 
-        def fetch_extra(i: int, round_number: int = round_number):
-            """Download only (network-bound, safe to run for two titles at once); never raises."""
-            film, primary = films[i], trailers[i]
-            try:
-                require_disk(work, spec.target)  # stop adding extras gracefully when storage is tight
-                with download_budget.claim(Path("work/footage")) as reserved:
-                    if not reserved:
-                        return None
-                    minimum_size = discovery_size(primary, ceiling)
-                    return (download_secondary(film, Path("work/footage"), primary, minimum_size) if round_number == 2 else
-                            download_secondary(film, Path("work/footage"), primary, minimum_size,
-                                               existing=pools[i][1:], slot=round_number))
-            except Exception as exc:  # noqa: BLE001 -- an optional extra must never discard a usable first trailer
-                print(f"Trailer {round_number} download skipped for {film['title']} ({type(exc).__name__}).", flush=True)
-                return None
+            def fetch_extra(i: int, round_number: int = round_number):
+                """Download only (network-bound, safe to run for two titles at once); never raises."""
+                film, primary = films[i], trailers[i]
+                try:
+                    require_disk(work, spec.target)  # stop adding extras gracefully when storage is tight
+                    with download_budget.claim(Path("work/footage")) as reserved:
+                        if not reserved:
+                            return None
+                        minimum_size = discovery_size(primary, ceiling)
+                        return (download_secondary(film, Path("work/footage"), primary, minimum_size) if round_number == 2 else
+                                download_secondary(film, Path("work/footage"), primary, minimum_size,
+                                                   existing=pools[i][1:], slot=round_number))
+                except Exception as exc:  # noqa: BLE001 -- an optional extra must never discard a usable first trailer
+                    print(f"Trailer {round_number} download skipped for {film['title']} ({type(exc).__name__}).", flush=True)
+                    return None
 
-        # One download per title at a time (never all three for one title), several titles in parallel.
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=workers) as pool_runner:
-            extras = list(pool_runner.map(fetch_extra, range(len(films))))
-        # Checks and shot analysis (CPU and memory heavy) stay one at a time, in title order.
-        for i, (film, primary) in enumerate(zip(films, trailers)):
-            extra = extras[i]
-            try:
-                if extra is None:
-                    print(f"Keeping {len(pools[i])} trailer(s) for {film['title']}; optional trailer {round_number} was not accepted.", flush=True)
-                    continue
-                details = inspect_sources([extra])[0]
-                extra_shots = analyse(extra, extra.with_suffix(".shots.json"))
-                require_disk(work, spec.target)
-                pools[i].append(extra)
-                shot_lookup[str(extra)] = extra_shots
-                details.update(film=film["title"], role="secondary" if round_number == 2 else f"extra-{round_number}")
-                sources.append(details)
-                print(f"Using {len(pools[i])} trailers for {film['title']} to provide more scene variety.", flush=True)
-            except Exception:  # noqa: BLE001 -- an optional extra trailer must never discard a usable first one.
-                if extra is not None and extra != primary:
-                    for path in extra.parent.glob(extra.stem+".*"):
-                        if path.is_file():
-                            path.unlink(missing_ok=True)
-                print(f"Trailer {round_number} skipped for {film['title']}; keeping the accepted trailers.", flush=True)
-    pools = [promote_source_pool(pool, ceiling=ceiling) for pool in pools]
-    trailers = [pool[0] for pool in pools]
-    shot_sets = [shot_lookup[str(path)] for path in trailers]
-    width, height = choose_export_from_pools(pools, ceiling)
-    os.environ["VIDEO_RESOLUTION"] = f"{width}x{height}"
-    sources = []
-    for film, pool in zip(films, pools):
-        for index, details in enumerate(inspect_sources(pool)):
-            details.update(film=film["title"], role="primary" if index == 0 else f"extra-{index+1}",
-                           original_primary=str(pool[index]) in original_primaries)
-            sources.append(details)
-    quality_report = {"try_4k": ceiling == 2160, "ceiling_height": ceiling,
-                      "initial_primaries": initial_sources, "sources": sources,
-                      "export_width": width, "export_height": height,
-                      "source_quality": source_quality_report(pools, (width, height))}
-    save_json(work / "quality-report.json", quality_report)
-    print(f"Auto quality: {width}x{height}; chosen after all footage rounds and HD promotion.", flush=True)
-    scene_maps = {}
-    if _gemini.enabled():
-        # Every title's accepted primary gets a turn before extras and frame advice.
-        gemini_editing.begin_accepted_analysis(pools)
-        analyses = {}
-        for source in gemini_editing.source_rounds(pools):
-            analysis = gemini_editing.analyse_source(Path(source))
-            analyses[str(source)] = analysis
-            scene_maps[str(source)] = gemini_editing.verify_scenes(
-                analysis, shot_lookup.get(str(source), []))
-        for i, pool in enumerate(pools):
-            known_good = [source for source in pool
-                          if ((analyses.get(str(source)) or {}).get("review") or {}).get("reviewed")
-                          and ((analyses.get(str(source)) or {}).get("review") or {}).get("suitable") is not False]
-            for source in list(pool):
-                review = (analyses.get(str(source)) or {}).get("review") or {}
-                if (review.get("reviewed") and review.get("suitable") is False
-                        and (str(source) not in original_primaries or known_good)):
-                    pool.remove(source)
-                    gemini_editing.REPORT[str(source)] = {"status": "dropped",
-                        "reason": f"Gemini judged it unsuitable ({review.get('problem')})"}
-                    print(f"Gemini review: dropped {Path(source).name} for {films[i]['title']}.", flush=True)
-            pool[:] = promote_source_pool(pool, ceiling=ceiling)
-            descriptions = [line for source in pool
-                            for line in gemini_editing.scenes_for_writer(scene_maps.get(str(source), []))]
-            if descriptions:
-                films[i]["available_scenes"] = descriptions[:6]
+            # One download per title at a time (never all three for one title), several titles in parallel.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=workers) as pool_runner:
+                extras = list(pool_runner.map(fetch_extra, range(len(films))))
+            # Checks and shot analysis (CPU and memory heavy) stay one at a time, in title order.
+            for i, (film, primary) in enumerate(zip(films, trailers)):
+                extra = extras[i]
+                try:
+                    if extra is None:
+                        print(f"Keeping {len(pools[i])} trailer(s) for {film['title']}; optional trailer {round_number} was not accepted.", flush=True)
+                        continue
+                    details = inspect_sources([extra])[0]
+                    extra_shots = analyse(extra, extra.with_suffix(".shots.json"))
+                    require_disk(work, spec.target)
+                    pools[i].append(extra)
+                    shot_lookup[str(extra)] = extra_shots
+                    details.update(film=film["title"], role="secondary" if round_number == 2 else f"extra-{round_number}")
+                    sources.append(details)
+                    print(f"Using {len(pools[i])} trailers for {film['title']} to provide more scene variety.", flush=True)
+                except Exception:  # noqa: BLE001 -- an optional extra trailer must never discard a usable first one.
+                    if extra is not None and extra != primary:
+                        for path in extra.parent.glob(extra.stem+".*"):
+                            if path.is_file():
+                                path.unlink(missing_ok=True)
+                    print(f"Trailer {round_number} skipped for {film['title']}; keeping the accepted trailers.", flush=True)
+        pools = [promote_source_pool(pool, ceiling=ceiling) for pool in pools]
         trailers = [pool[0] for pool in pools]
         shot_sets = [shot_lookup[str(path)] for path in trailers]
         width, height = choose_export_from_pools(pools, ceiling)
@@ -546,254 +540,367 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
                 details.update(film=film["title"], role="primary" if index == 0 else f"extra-{index+1}",
                                original_primary=str(pool[index]) in original_primaries)
                 sources.append(details)
-        quality_report.update(sources=sources, export_width=width, export_height=height,
-                              source_quality=source_quality_report(pools, (width, height)))
+        quality_report = {"try_4k": ceiling == 2160, "ceiling_height": ceiling,
+                          "initial_primaries": initial_sources, "sources": sources,
+                          "export_width": width, "export_height": height,
+                          "source_quality": source_quality_report(pools, (width, height))}
         save_json(work / "quality-report.json", quality_report)
-    from . import scenes
-    if scenes.enabled():
-        described = 0
-        from .gemini import enabled as cloud_enabled
-        from .gemini_editing import source_rounds
-        scene_sources = source_rounds(pools) if cloud_enabled() else [source for pool in pools for source in pool]
-        for source in scene_sources:
-            if scenes.describe_trailer(source, shot_lookup[str(source)]):
-                described += 1
-        scenes.unload()
-        print(f"Scene descriptions ready for {described} of {sum(len(pool) for pool in pools)} trailers.", flush=True)
-    from . import download_access
-    per_title = "; ".join(f"{source.get('film', '?')} ({source.get('role', '?')}): {source.get('width')}x{source.get('height')}" for source in sources)
-    notice("Footage", f"Export {width}x{height}; {len(sources)} trailers accepted; route: {download_access.routes()[0]}. {per_title}. "
-           f"Elapsed {(time.time()-started)/60:.0f} min.")
+        print(f"Auto quality: {width}x{height}; chosen after all footage rounds and HD promotion.", flush=True)
+        scene_maps = {}
+        if _gemini.enabled():
+            # Every title's accepted primary gets a turn before extras and frame advice.
+            gemini_editing.begin_accepted_analysis(pools)
+            analyses = {}
+            for source in gemini_editing.source_rounds(pools):
+                analysis = gemini_editing.analyse_source(Path(source))
+                analyses[str(source)] = analysis
+                scene_maps[str(source)] = gemini_editing.verify_scenes(
+                    analysis, shot_lookup.get(str(source), []))
+            for i, pool in enumerate(pools):
+                known_good = [source for source in pool
+                              if ((analyses.get(str(source)) or {}).get("review") or {}).get("reviewed")
+                              and ((analyses.get(str(source)) or {}).get("review") or {}).get("suitable") is not False]
+                for source in list(pool):
+                    review = (analyses.get(str(source)) or {}).get("review") or {}
+                    if (review.get("reviewed") and review.get("suitable") is False
+                            and (str(source) not in original_primaries or known_good)):
+                        pool.remove(source)
+                        gemini_editing.REPORT[str(source)] = {"status": "dropped",
+                            "reason": f"Gemini judged it unsuitable ({review.get('problem')})"}
+                        print(f"Gemini review: dropped {Path(source).name} for {films[i]['title']}.", flush=True)
+                pool[:] = promote_source_pool(pool, ceiling=ceiling)
+                descriptions = [line for source in pool
+                                for line in gemini_editing.scenes_for_writer(scene_maps.get(str(source), []))]
+                if descriptions:
+                    films[i]["available_scenes"] = descriptions[:6]
+            trailers = [pool[0] for pool in pools]
+            shot_sets = [shot_lookup[str(path)] for path in trailers]
+            width, height = choose_export_from_pools(pools, ceiling)
+            os.environ["VIDEO_RESOLUTION"] = f"{width}x{height}"
+            sources = []
+            for film, pool in zip(films, pools):
+                for index, details in enumerate(inspect_sources(pool)):
+                    details.update(film=film["title"], role="primary" if index == 0 else f"extra-{index+1}",
+                                   original_primary=str(pool[index]) in original_primaries)
+                    sources.append(details)
+            quality_report.update(sources=sources, export_width=width, export_height=height,
+                                  source_quality=source_quality_report(pools, (width, height)))
+            save_json(work / "quality-report.json", quality_report)
+        from . import scenes
+        if scenes.enabled():
+            described = 0
+            from .gemini import enabled as cloud_enabled
+            from .gemini_editing import source_rounds
+            scene_sources = source_rounds(pools) if cloud_enabled() else [source for pool in pools for source in pool]
+            for source in scene_sources:
+                if scenes.describe_trailer(source, shot_lookup[str(source)]):
+                    described += 1
+            scenes.unload()
+            print(f"Scene descriptions ready for {described} of {sum(len(pool) for pool in pools)} trailers.", flush=True)
+        from . import download_access
+        per_title = "; ".join(f"{source.get('film', '?')} ({source.get('role', '?')}): {source.get('width')}x{source.get('height')}" for source in sources)
+        notice("Footage", f"Export {width}x{height}; {len(sources)} trailers accepted; route: {download_access.routes()[0]}. {per_title}. "
+               f"Elapsed {(time.time()-started)/60:.0f} min.")
 
-    # Gemini's scene maps, verified against each file's real cuts, are ready BEFORE the script is
-    # written: the writer sees what the footage can show, and the edit plan uses the same scenes.
-    gemini_report = gemini_editing.edit_report(films, pools, scene_maps)
-    if story_ready:
-        gemini_report["script_context"] = "reviewed_story_handoff"
-        context_titles = set(story_receipt.get("scene_context_titles", []))
-        for row in gemini_report.get("titles", []):
-            row["script_saw_scenes"] = row.get("title") in context_titles
-        gemini_report["script_context_note"] = "Writing context came from preparation; the final source pool and timings are revalidated here."
-    save_json(work / "gemini-edit-report.json", gemini_report)
-    save_json(output / "gemini-edit-report.json", gemini_report)
-    if not _gemini.enabled():
-        notice("Gemini edit review", "Not used: this run did not use Gemini (Local backend or no API key). "
-               "Sources, scenes and script were chosen by the local pipeline.", "warning")
+        # Gemini's scene maps, verified against each file's real cuts, are ready BEFORE the script is
+        # written: the writer sees what the footage can show, and the edit plan uses the same scenes.
+        gemini_report = gemini_editing.edit_report(films, pools, scene_maps)
+        if story_ready:
+            gemini_report["script_context"] = "reviewed_story_handoff"
+            context_titles = set(story_receipt.get("scene_context_titles", []))
+            for row in gemini_report.get("titles", []):
+                row["script_saw_scenes"] = row.get("title") in context_titles
+            gemini_report["script_context_note"] = "Writing context came from preparation; the final source pool and timings are revalidated here."
+        save_json(work / "gemini-edit-report.json", gemini_report)
+        save_json(output / "gemini-edit-report.json", gemini_report)
+        if not _gemini.enabled():
+            notice("Gemini edit review", "Not used: this run did not use Gemini (Local backend or no API key). "
+                   "Sources, scenes and script were chosen by the local pipeline.", "warning")
+        else:
+            unmapped = [f"{row['title']}: {source['file']} ({source.get('reason', 'not reviewed')})"
+                        for row in gemini_report["titles"] for source in row["sources"] if source.get("status") != "scene map"]
+            notice("Gemini edit review",
+                   f"Scene maps for {gemini_report['sources_mapped']} of {gemini_report['sources_total']} sources; "
+                   f"{gemini_report['candidates_reviewed_before_download']} extra candidates watched before download "
+                   f"({gemini_report['candidates_rejected_by_review']} rejected, {gemini_report['candidates_not_reviewed']} could not be reviewed); "
+                   f"script saw scenes for {sum(row['script_saw_scenes'] for row in gemini_report['titles'])} of {len(films)} titles."
+                   + (" NOT Gemini-reviewed: " + "; ".join(unmapped[:8]) if unmapped else ""),
+                   "warning" if unmapped else "notice")
+        if phase == "sources":
+            stage.save_prepared(ctx, {
+                "trailers": trailers,
+                "shot_sets": shot_sets,
+                "original_primary_paths": original_primary_paths,
+                "original_primaries": original_primaries,
+                "sources": sources,
+                "pools": pools,
+                "shot_lookup": shot_lookup,
+                "width": width,
+                "height": height,
+                "quality_report": quality_report,
+                "scene_maps": scene_maps,
+                "gemini_report": gemini_report,
+            })
+            return
+
+    if phase in {"voice", "render"}:
+        script = stage.load_final(ctx)
+        script_path = work / "script.json"
+        save_json(script_path, script)
     else:
-        unmapped = [f"{row['title']}: {source['file']} ({source.get('reason', 'not reviewed')})"
-                    for row in gemini_report["titles"] for source in row["sources"] if source.get("status") != "scene map"]
-        notice("Gemini edit review",
-               f"Scene maps for {gemini_report['sources_mapped']} of {gemini_report['sources_total']} sources; "
-               f"{gemini_report['candidates_reviewed_before_download']} extra candidates watched before download "
-               f"({gemini_report['candidates_rejected_by_review']} rejected, {gemini_report['candidates_not_reviewed']} could not be reviewed); "
-               f"script saw scenes for {sum(row['script_saw_scenes'] for row in gemini_report['titles'])} of {len(films)} titles."
-               + (" NOT Gemini-reviewed: " + "; ".join(unmapped[:8]) if unmapped else ""),
-               "warning" if unmapped else "notice")
+        writer = Writer(cache_dir=work / "script-sections")
+        print(f"Script model: {writer.model}", flush=True)
+        script_path = work / "script.json"
+        script = (writer.write(title, brief, films, word_scale=_speed_words(),
+                               target_seconds=spec.target, trailer_seconds=expected_breaks,
+                               automatic=spec.automatic, drafts=stage.load_drafts(ctx))
+                  if phase == "finalize" else
+                  (json.loads(script_path.read_text()) if script_path.exists() else
+                   writer.write(title, brief, films, word_scale=_speed_words(),
+                                target_seconds=spec.target, trailer_seconds=expected_breaks,
+                                automatic=spec.automatic)))
+        if not story_ready:
+            script = writer.refresh_editorial(title, brief, films, script, automatic=spec.automatic)
+        else:
+            print("Using the exact reviewed story handed off by preparation.", flush=True)
+        refresh_availability(script, films)
+        from .rank_intro import prepare_rank_intros
+        script = prepare_rank_intros(script, films)
+        if script["package"].get("thumbnail_version") != 2:
+            script["package"]["thumbnail_concepts"] = writer.thumbnail_concepts(title, brief, films, script["sections"])
+            script["package"]["thumbnail_version"] = 2
+        if phase == "finalize":
+            from .production_quality import repair_measured_depth
+            from .soundtrack import theme_for, narration_rate
+            from .sound_design import narration_speed
+            estimated = (sum(len(p.split()) for section in script["sections"] for p in section["paragraphs"])
+                         * 60 / (145 * narration_rate(theme_for(title, brief)) * narration_speed())
+                         + expected_breaks + 11)
+            script, changed, receipt = repair_measured_depth(writer, title, brief, films, script,
+                                                             spec, estimated, expected_breaks)
+            receipt.update(phase="pre_voice_estimate", adopted=changed)
+            script.setdefault("package", {})["pre_voice_repairs"] = [receipt]
+            script = prepare_rank_intros(script, films)
+        save_json(script_path, script)
+        writer.unload()
+        intro_preview = " ".join(script["sections"][0]["paragraphs"])
+        first_review = next((" ".join(s["paragraphs"]) for s in script["sections"] if s["kind"] == "film"), "")
+        notice("Script", f"Model {writer.model}. Title: {script['package'].get('title')}. "
+               f"Angle: {script['package'].get('episode_plan', {}).get('angle', '-')}. Intro: {intro_preview} "
+               f"First review: {first_review[:900]} Elapsed {(time.time()-started)/60:.0f} min.")
 
-    writer = Writer(cache_dir=work / "script-sections")
-    print(f"Script model: {writer.model}", flush=True)
-    script_path = work / "script.json"
-    script = json.loads(script_path.read_text()) if script_path.exists() else writer.write(title, brief, films, word_scale=_speed_words(), target_seconds=spec.target, trailer_seconds=expected_breaks, automatic=spec.automatic)
-    if not story_ready:
-        script = writer.refresh_editorial(title, brief, films, script, automatic=spec.automatic)
-    else:
-        print("Using the exact reviewed story handed off by preparation.", flush=True)
-    refresh_availability(script, films)
-    from .rank_intro import prepare_rank_intros
-    script = prepare_rank_intros(script, films)
-    if script["package"].get("thumbnail_version") != 2:
-        script["package"]["thumbnail_concepts"] = writer.thumbnail_concepts(title, brief, films, script["sections"])
-        script["package"]["thumbnail_version"] = 2
-    save_json(script_path, script)
-    writer.unload()
-    intro_preview = " ".join(script["sections"][0]["paragraphs"])
-    first_review = next((" ".join(s["paragraphs"]) for s in script["sections"] if s["kind"] == "film"), "")
-    notice("Script", f"Model {writer.model}. Title: {script['package'].get('title')}. "
-           f"Angle: {script['package'].get('episode_plan', {}).get('angle', '-')}. Intro: {intro_preview} "
-           f"First review: {first_review[:900]} Elapsed {(time.time()-started)/60:.0f} min.")
-
-    if story_only:
-        from scripts.story_handoff import mark_ready
-        mark_ready(work, scene_titles=[film["title"] for film in films if film.get("available_scenes")])
-        notice("Story preparation", "Accepted-footage review and the complete reviewed script are ready for narration and editing.")
+        if story_only:
+            from scripts.story_handoff import mark_ready
+            mark_ready(work, scene_titles=[film["title"] for film in films if film.get("available_scenes")])
+            notice("Story preparation", "Accepted-footage review and the complete reviewed script are ready for narration and editing.")
+            return
+        if phase == "finalize":
+            stage.save_final(ctx, script)
+            return
+    if phase == "voice":
+        from .stage_voice import run as record_section
+        record_section(ctx, script, os.getenv("PIPELINE_PART", ""), title, brief, movies)
         return
 
-    # Check the short intermission before spending an hour on full narration.
-    # The same verifier then covers every hook, review, availability line and outro.
-    from faster_whisper import WhisperModel
-    recognizer = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=min(os.cpu_count() or 2, 4))
-    recovery = SpeechRecovery(recognizer, lambda: episode_narrator(reference, work / "speech"),
-        work / "speech-checks", fallback_factory=lambda: WhisperModel(
-            "small.en", device="cpu", compute_type="int8", cpu_threads=min(os.cpu_count() or 2, 4),
-            download_root=os.getenv("SPEECH_VERIFY_MODEL_DIR") or None))
-    cta_suggestion = script.get("package", {}).get("subscribe")
-    cta_plan = (prepare_cta(title, brief, title+brief+movies, work / "memes", suggestion=cta_suggestion)
-                if cta_suggestion else prepare_cta(title, brief, title+brief+movies, work / "memes"))
-    cta_error = None
-    try:
-        for candidate in cta_variants(cta_plan):
-            try:
-                cta_audio, cta_cues = recovery.recover(candidate["text"], label="subscribe break",
-                    max_seconds=8, allow_split=False)
-            except SpeechRecoveryError as exc:
-                cta_error = exc
-                print("Trying another short joke paired with the same reaction and narrator.", flush=True)
-                continue
-            cta_plan = candidate
-            cta_text = candidate["text"]
-            break
-        else:
-            raise SpeechRecoveryError(f"No complete short subscribe take could be verified. {cta_error}")
-    finally:
-        recovery.release_voice()
-    print("Subscribe speech verified before full narration generation.", flush=True)
-
-    print(f"Narration: {narrator}; registered Gemini voice when configured, otherwise {selected_tts_model()} reference clone. See ai-production-report.json for the actual route.", flush=True)
-    word_scale = 1.0
-    best_draft = None
-    intro_refined = False
-    measured_depth_attempted = False
-    measured_repairs = []
-    pending_depth_receipt = None
-    measured_draft = None
-    from .production_quality import choose_narrated_draft, repair_measured_depth
-    for revision in range(3):
+    if phase == "render":
+        ready = stage.collect_speech(ctx, script)
+        speech, aligned = ready["speech"], ready["aligned"]
+        cta_audio, cta_cues = ready["cta_audio"], ready["cta_cues"]
+        cta_plan, cta_text = ready["cta_plan"], ready["cta_text"]
+        from .cta import prepare_cta
+        refreshed_cta = prepare_cta(title, brief, title+brief+movies, work / "memes", suggestion=cta_plan)
+        if refreshed_cta.get("text") == cta_text:
+            cta_plan = refreshed_cta
+        music_theme, voice_speed = theme_for(title, brief), narration_rate(theme_for(title, brief))
+        save_json(work / "soundtrack-report.json", {
+            "theme": music_theme, "narration_rate": voice_speed, "delivery": ready["delivery_report"],
+            "music_source": music_credit(music_theme), "trailer_under_narration": False})
+        for name in ("dry", "before-pacing", "after-pacing"):
+            example = stage.ROOT / "voices" / "intro" / ("voice-" + name + ".wav")
+            if example.is_file():
+                import shutil
+                shutil.copyfile(example, work / ("voice-" + name + ".wav"))
+        measured_repairs = script.get("package", {}).get("pre_voice_repairs", [])
+        from faster_whisper import WhisperModel
+        recognizer = WhisperModel("base.en", device="cpu", compute_type="int8",
+                                 cpu_threads=min(os.cpu_count() or 2, 4))
+    else:
+        # Check the short intermission before spending an hour on full narration.
+        # The same verifier then covers every hook, review, availability line and outro.
+        from faster_whisper import WhisperModel
+        recognizer = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=min(os.cpu_count() or 2, 4))
+        recovery = SpeechRecovery(recognizer, lambda: episode_narrator(reference, work / "speech"),
+            work / "speech-checks", fallback_factory=lambda: WhisperModel(
+                "small.en", device="cpu", compute_type="int8", cpu_threads=min(os.cpu_count() or 2, 4),
+                download_root=os.getenv("SPEECH_VERIFY_MODEL_DIR") or None))
+        cta_suggestion = script.get("package", {}).get("subscribe")
+        cta_plan = (prepare_cta(title, brief, title+brief+movies, work / "memes", suggestion=cta_suggestion)
+                    if cta_suggestion else prepare_cta(title, brief, title+brief+movies, work / "memes"))
+        cta_error = None
         try:
-            speaker = episode_narrator(reference, work / "speech")
-            speech = {}
+            for candidate in cta_variants(cta_plan):
+                try:
+                    cta_audio, cta_cues = recovery.recover(candidate["text"], label="subscribe break",
+                        max_seconds=8, allow_split=False)
+                except SpeechRecoveryError as exc:
+                    cta_error = exc
+                    print("Trying another short joke paired with the same reaction and narrator.", flush=True)
+                    continue
+                cta_plan = candidate
+                cta_text = candidate["text"]
+                break
+            else:
+                raise SpeechRecoveryError(f"No complete short subscribe take could be verified. {cta_error}")
+        finally:
+            recovery.release_voice()
+        print("Subscribe speech verified before full narration generation.", flush=True)
+
+        print(f"Narration: {narrator}; registered Gemini voice when configured, otherwise {selected_tts_model()} reference clone. See ai-production-report.json for the actual route.", flush=True)
+        word_scale = 1.0
+        best_draft = None
+        intro_refined = False
+        measured_depth_attempted = False
+        measured_repairs = []
+        pending_depth_receipt = None
+        measured_draft = None
+        from .production_quality import choose_narrated_draft, repair_measured_depth
+        for revision in range(3):
             try:
-                for section_index, section in enumerate(script["sections"]):
-                    labels = aligned_delivery(section)
-                    for paragraph_index, text in enumerate(section["paragraphs"]):
-                        print(f"Narrating section {section_index+1}, paragraph {paragraph_index+1}", flush=True)
-                        try:
-                            speech[(section_index, paragraph_index)] = speaker.speak(text, delivery=labels[paragraph_index])
-                        except (RuntimeError, OSError, ValueError):
-                            # Defer a bad take to the same bounded recovery used
-                            # for missing words; never substitute silence or text.
-                            speech[(section_index, paragraph_index)] = None
-                            print("Initial voice take unavailable; queued for verified same-voice recovery.", flush=True)
-            finally:
-                speaker.close()
-            if not intro_refined:
-                script, speech = refine_intro_timing(writer, title, brief, films, script, speech,
-                    lambda: episode_narrator(reference, work / "speech"))
-                intro_refined = True
-            spoken_seconds = sum(duration(path) if path is not None else
-                len(script["sections"][i]["paragraphs"][p].split())*60/145
-                for (i, p), path in speech.items())
-        except Exception:
+                speaker = episode_narrator(reference, work / "speech")
+                speech = {}
+                try:
+                    for section_index, section in enumerate(script["sections"]):
+                        labels = aligned_delivery(section)
+                        for paragraph_index, text in enumerate(section["paragraphs"]):
+                            print(f"Narrating section {section_index+1}, paragraph {paragraph_index+1}", flush=True)
+                            try:
+                                speech[(section_index, paragraph_index)] = speaker.speak(text, delivery=labels[paragraph_index])
+                            except (RuntimeError, OSError, ValueError):
+                                # Defer a bad take to the same bounded recovery used
+                                # for missing words; never substitute silence or text.
+                                speech[(section_index, paragraph_index)] = None
+                                print("Initial voice take unavailable; queued for verified same-voice recovery.", flush=True)
+                finally:
+                    speaker.close()
+                if not intro_refined:
+                    script, speech = refine_intro_timing(writer, title, brief, films, script, speech,
+                        lambda: episode_narrator(reference, work / "speech"))
+                    intro_refined = True
+                spoken_seconds = sum(duration(path) if path is not None else
+                    len(script["sections"][i]["paragraphs"][p].split())*60/145
+                    for (i, p), path in speech.items())
+            except Exception:
+                if pending_depth_receipt is not None:
+                    pending_depth_receipt.update(adopted=False, adoption_reason="new_narration_unavailable")
+                    pending_depth_receipt = None
+                if best_draft is None:
+                    raise
+                print("Timing revision unavailable; retaining the earlier complete narration.", flush=True)
+                break
+            estimated = spoken_seconds+expected_breaks+11
+            # A soft range guides one targeted depth repair, for Auto and selected minutes.
+            # Complete useful speech remains usable if supported improvement is unavailable.
+            comfortable = spec.minimum <= estimated <= spec.maximum
+            distance = abs(estimated-spec.target)+(0 if comfortable else spec.target)
+            best_draft, adopted = choose_narrated_draft(
+                best_draft, distance, script, speech, prefer_quality=pending_depth_receipt is not None)
             if pending_depth_receipt is not None:
-                pending_depth_receipt.update(adopted=False, adoption_reason="new_narration_unavailable")
+                pending_depth_receipt.update(adopted=adopted, adoption_reason=(
+                    "complete_repaired_narration" if adopted else "new_narration_incomplete"))
+                measured_draft = script if adopted else None
                 pending_depth_receipt = None
-            if best_draft is None:
-                raise
-            print("Timing revision unavailable; retaining the earlier complete narration.", flush=True)
-            break
-        estimated = spoken_seconds+expected_breaks+11
-        # A soft range guides one targeted depth repair, for Auto and selected minutes.
-        # Complete useful speech remains usable if supported improvement is unavailable.
-        comfortable = spec.minimum <= estimated <= spec.maximum
-        distance = abs(estimated-spec.target)+(0 if comfortable else spec.target)
-        best_draft, adopted = choose_narrated_draft(
-            best_draft, distance, script, speech, prefer_quality=pending_depth_receipt is not None)
-        if pending_depth_receipt is not None:
-            pending_depth_receipt.update(adopted=adopted, adoption_reason=(
-                "complete_repaired_narration" if adopted else "new_narration_incomplete"))
-            measured_draft = script if adopted else None
-            pending_depth_receipt = None
-        if comfortable or revision == 2 or any(path is None for path in speech.values()):
-            break
-        if estimated < spec.minimum:
-            if measured_depth_attempted:
+            if comfortable or revision == 2 or any(path is None for path in speech.values()):
                 break
-            measured_depth_attempted = True
-            candidate, changed, receipt = repair_measured_depth(
-                writer, title, brief, films, script, spec, estimated, expected_breaks)
-            measured_repairs.append(receipt)
-            if not changed:
-                break
-            print("Repairing thin reviews using supported story material; unchanged speech stays cached.", flush=True)
-            script = prepare_rank_intros(candidate, films)
-            refresh_availability(script, films)
-            pending_depth_receipt = receipt
+            if estimated < spec.minimum:
+                if measured_depth_attempted:
+                    break
+                measured_depth_attempted = True
+                candidate, changed, receipt = repair_measured_depth(
+                    writer, title, brief, films, script, spec, estimated, expected_breaks)
+                measured_repairs.append(receipt)
+                if not changed:
+                    break
+                print("Repairing thin reviews using supported story material; unchanged speech stays cached.", flush=True)
+                script = prepare_rank_intros(candidate, films)
+                refresh_availability(script, films)
+                pending_depth_receipt = receipt
+                try:
+                    writer.unload()
+                except Exception:  # optional cleanup cannot discard the complete narration
+                    pass
+                continue
+            print(f"Refining an unusually {'long' if estimated > spec.target else 'short'} draft; measured {estimated/60:.1f} minutes.", flush=True)
+            word_scale *= max(.2, min(5.0, max(1, spec.target-expected_breaks-11)/max(1, spoken_seconds)))
             try:
+                script = writer.write(title, brief, films, word_scale=word_scale, target_seconds=spec.target, trailer_seconds=expected_breaks, automatic=spec.automatic)
+                refresh_availability(script, films)
+                script = prepare_rank_intros(script, films)
                 writer.unload()
-            except Exception:  # optional cleanup cannot discard the complete narration
-                pass
-            continue
-        print(f"Refining an unusually {'long' if estimated > spec.target else 'short'} draft; measured {estimated/60:.1f} minutes.", flush=True)
-        word_scale *= max(.2, min(5.0, max(1, spec.target-expected_breaks-11)/max(1, spoken_seconds)))
-        try:
-            script = writer.write(title, brief, films, word_scale=word_scale, target_seconds=spec.target, trailer_seconds=expected_breaks, automatic=spec.automatic)
-            refresh_availability(script, films)
-            script = prepare_rank_intros(script, films)
-            writer.unload()
-        except Exception:  # noqa: BLE001 -- duration guidance is best effort; keep a complete usable draft.
-            print("Timing rewrite unavailable; retaining a complete draft.", flush=True)
-            break
-    _distance, script, speech = best_draft
-    if measured_draft is not None and measured_draft is not script:
-        measured_repairs[-1].update(adopted=False, adoption_reason="superseded_by_complete_timing_revision")
-    save_json(script_path, script)
-    save_json(work / "script-quality-report.json", {"depth": script.get("package", {}).get("depth_review", {}),
-              "measured_repairs": measured_repairs})
+            except Exception:  # noqa: BLE001 -- duration guidance is best effort; keep a complete usable draft.
+                print("Timing rewrite unavailable; retaining a complete draft.", flush=True)
+                break
+        _distance, script, speech = best_draft
+        if measured_draft is not None and measured_draft is not script:
+            measured_repairs[-1].update(adopted=False, adoption_reason="superseded_by_complete_timing_revision")
+        save_json(script_path, script)
+        save_json(work / "script-quality-report.json", {"depth": script.get("package", {}).get("depth_review", {}),
+                  "measured_repairs": measured_repairs})
 
-    print("Verifying narration and analysing trailer dialogue", flush=True)
-    aligned = {}
-    grouped = {}
-    for coordinates, audio in speech.items():
-        i, p = coordinates
-        text = script["sections"][i]["paragraphs"][p]
-        grouped.setdefault((audio, text), []).append(coordinates)
-    try:
-        for (audio, text), coordinates in grouped.items():
-            i, p = coordinates[0]
-            label = f"{script['sections'][i]['kind']} section {i+1}, paragraph {p+1}"
-            verified, cues = recovery.recover(text, audio, label=label)
-            for coordinate in coordinates:
-                speech[coordinate] = verified
-                aligned[coordinate] = cues
-    finally:
-        recovery.close()
-    unpaced_take = next(iter(speech.values()), None)
-    if unpaced_take is not None:
-        ffmpeg("-i", unpaced_take, "-t", 12, "-c:a", "pcm_s24le", work / "voice-before-pacing.wav")
-        dry_take = unpaced_take.with_suffix(".dry.wav")
-        if dry_take.exists():
-            ffmpeg("-i", dry_take, "-t", 12, "-c:a", "pcm_s24le", work / "voice-dry.wav")
-    music_theme = theme_for(title, brief)
-    voice_speed = narration_rate(music_theme)
-    from .script import aligned_delivery
-    from .sound_design import delivery_speed, narration_speed
-    from .voice import paced_take
-    paced = {}
-    delivery_report = {}
-    for coordinate, audio in speech.items():
-        section = script["sections"][coordinate[0]]
-        label = aligned_delivery(section)[coordinate[1]]
-        # Hooks and reveals move a little faster; tense or emotional lines breathe.
-        paragraph_speed = round(delivery_speed(voice_speed, label,
-            words=len(section["paragraphs"][coordinate[1]].split()), seconds=duration(audio)) * narration_speed(), 3)
-        delivery_report[label] = delivery_report.get(label, 0) + 1
-        if (audio, paragraph_speed) not in paced:
-            paced[(audio, paragraph_speed)] = paced_take(audio, paragraph_speed)
-        speech[coordinate] = paced[(audio, paragraph_speed)]
-        aligned[coordinate] = [{**cue, "start": cue["start"]/paragraph_speed,
-                                "end": cue["end"]/paragraph_speed} for cue in aligned[coordinate]]
-    print(f"Narration delivery: {delivery_report}.", flush=True)
-    notice("Narration", f"Delivery labels {delivery_report}; {sum(duration(a) for a in set(speech.values()))/60:.1f} min of speech. "
-           f"Elapsed {(time.time()-started)/60:.0f} min.")
-    cta_speed = round(delivery_speed(voice_speed, "normal", words=len(cta_text.split()), seconds=duration(cta_audio)) * narration_speed(), 3)
-    if cta_speed != 1:
-        cta_audio = paced_take(cta_audio, cta_speed)
-        cta_cues = [{**cue, "start": cue["start"]/cta_speed,
-                    "end": cue["end"]/cta_speed} for cue in cta_cues]
-    paced_example = next(iter(speech.values()), None)
-    if paced_example is not None:
-        ffmpeg("-i", paced_example, "-t", 12, "-c:a", "pcm_s24le", work / "voice-after-pacing.wav")
-    save_json(work / "soundtrack-report.json", {"theme": music_theme, "narration_rate": voice_speed, "delivery": delivery_report,
-              "music_source": music_credit(music_theme), "trailer_under_narration": False})
+        print("Verifying narration and analysing trailer dialogue", flush=True)
+        aligned = {}
+        grouped = {}
+        for coordinates, audio in speech.items():
+            i, p = coordinates
+            text = script["sections"][i]["paragraphs"][p]
+            grouped.setdefault((audio, text), []).append(coordinates)
+        try:
+            for (audio, text), coordinates in grouped.items():
+                i, p = coordinates[0]
+                label = f"{script['sections'][i]['kind']} section {i+1}, paragraph {p+1}"
+                verified, cues = recovery.recover(text, audio, label=label)
+                for coordinate in coordinates:
+                    speech[coordinate] = verified
+                    aligned[coordinate] = cues
+        finally:
+            recovery.close()
+        unpaced_take = next(iter(speech.values()), None)
+        if unpaced_take is not None:
+            ffmpeg("-i", unpaced_take, "-t", 12, "-c:a", "pcm_s24le", work / "voice-before-pacing.wav")
+            dry_take = unpaced_take.with_suffix(".dry.wav")
+            if dry_take.exists():
+                ffmpeg("-i", dry_take, "-t", 12, "-c:a", "pcm_s24le", work / "voice-dry.wav")
+        music_theme = theme_for(title, brief)
+        voice_speed = narration_rate(music_theme)
+        from .script import aligned_delivery
+        from .sound_design import delivery_speed, narration_speed
+        from .voice import paced_take
+        paced = {}
+        delivery_report = {}
+        for coordinate, audio in speech.items():
+            section = script["sections"][coordinate[0]]
+            label = aligned_delivery(section)[coordinate[1]]
+            # Hooks and reveals move a little faster; tense or emotional lines breathe.
+            paragraph_speed = round(delivery_speed(voice_speed, label,
+                words=len(section["paragraphs"][coordinate[1]].split()), seconds=duration(audio)) * narration_speed(), 3)
+            delivery_report[label] = delivery_report.get(label, 0) + 1
+            if (audio, paragraph_speed) not in paced:
+                paced[(audio, paragraph_speed)] = paced_take(audio, paragraph_speed)
+            speech[coordinate] = paced[(audio, paragraph_speed)]
+            aligned[coordinate] = [{**cue, "start": cue["start"]/paragraph_speed,
+                                    "end": cue["end"]/paragraph_speed} for cue in aligned[coordinate]]
+        print(f"Narration delivery: {delivery_report}.", flush=True)
+        notice("Narration", f"Delivery labels {delivery_report}; {sum(duration(a) for a in set(speech.values()))/60:.1f} min of speech. "
+               f"Elapsed {(time.time()-started)/60:.0f} min.")
+        cta_speed = round(delivery_speed(voice_speed, "normal", words=len(cta_text.split()), seconds=duration(cta_audio)) * narration_speed(), 3)
+        if cta_speed != 1:
+            cta_audio = paced_take(cta_audio, cta_speed)
+            cta_cues = [{**cue, "start": cue["start"]/cta_speed,
+                        "end": cue["end"]/cta_speed} for cue in cta_cues]
+        paced_example = next(iter(speech.values()), None)
+        if paced_example is not None:
+            ffmpeg("-i", paced_example, "-t", 12, "-c:a", "pcm_s24le", work / "voice-after-pacing.wav")
+        save_json(work / "soundtrack-report.json", {"theme": music_theme, "narration_rate": voice_speed, "delivery": delivery_report,
+                  "music_source": music_credit(music_theme), "trailer_under_narration": False})
     trailer_cues = []
     for trailer in trailers:
         cache = trailer.with_suffix(".dialogue.json")
@@ -1552,6 +1659,8 @@ def produce(title: str, brief: str, movies: str, work: Path, output: Path, *, st
     save_json(output / "story-review.json", script.get("package", {}).get("story_review", {"status": "not_available"}))
     for part in parts:
         part.unlink(missing_ok=True)
+    if phase == "render":
+        stage.write_stage_report(output)
     validate_package(output, spec=spec)
     # Full decode checks catch corrupt/truncated exports. Audio normalization is handled in render.finish.
     ffmpeg("-xerror", "-i", output / "final-video.mp4", "-f", "null", "-")
@@ -1616,6 +1725,10 @@ def warm(stage: str, part: str, title: str, brief: str, movies: str, work: Path,
     from .script import Writer
     started = time.time()
     ctx = setup_run(title, brief, movies, work, output, started)
+    if os.getenv("PIPELINE_PHASED", "").lower() == "true":
+        from .production_stages import ROOT, load_prepared
+        if stage == "script" or (stage == "plan" and (ROOT / "sources" / "prepared.json").is_file()):
+            load_prepared(ctx)
     films = ctx.films
     if stage == "plan":
         (ctx.work / "script-sections").mkdir(parents=True, exist_ok=True)  # packaged even without a plan
@@ -1627,6 +1740,7 @@ def warm(stage: str, part: str, title: str, brief: str, movies: str, work: Path,
         # Research only: footage and music jobs start from this; the plan job follows.
         from .thumbnail_studio import detect_genre
         parts = {"script_parts": ["intro", "outro", *[f"film-{i}" for i in range(len(films))]],
+                 "voice_parts": ["outro", "cta", *[f"film-{i}" for i in range(len(films))]],
                  "footage_parts": [str(i) for i in range(len(films))],
                  "genre": __import__("movie_pipeline.editorial_policy", fromlist=["explicit_genre"]).explicit_genre(title, brief),
                  # ACE-Step stops any generation after 10 minutes (about 120 s of music on the CPU);
@@ -1642,6 +1756,11 @@ def warm(stage: str, part: str, title: str, brief: str, movies: str, work: Path,
         writer = Writer(cache_dir=ctx.work / "script-sections")
         result = writer.write(title, brief, films, word_scale=_speed_words(), target_seconds=ctx.spec.target, trailer_seconds=ctx.expected_breaks, only={part}, automatic=ctx.spec.automatic)
         writer.unload()
+        if os.getenv("PIPELINE_PHASED", "").lower() == "true":
+            from .production_stages import save_draft
+            save_draft(ctx, part, result)
+            print(f"Completed section draft {part}; narration follows final episode editing.", flush=True)
+            return {"section": part, "voiced_paragraphs": 0}
         print(f"Warmed script section {part}.", flush=True)
         voiced = warm_voice(result.get("sections", []), ctx)
         return {"section": part, "voiced_paragraphs": voiced}
@@ -1654,7 +1773,7 @@ def warm(stage: str, part: str, title: str, brief: str, movies: str, work: Path,
         from .gemini import enabled as cloud_enabled
         if cloud_enabled():
             print("Cloud scene advice deferred until the accepted pool is selected.", flush=True)
-        else:
+        elif os.getenv("PIPELINE_PHASED", "").lower() != "true":
             scenes.describe_trailer(trailer, shots)
         # Extra trailers are fetched in global rounds by the final job, after
         # every title's primary has been fetched. Parallel warm-ups stay primary-only.
