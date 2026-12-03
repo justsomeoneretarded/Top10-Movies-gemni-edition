@@ -93,3 +93,28 @@ def test_homophone_verified_initial_audio_is_retained_without_new_tts(monkeypatc
     assert cues[0]["text"] == "Number ten, made."
     factory.assert_not_called()
     assert service.events[-1]["accepted"]
+
+
+@pytest.mark.parametrize("expected,heard", [
+    ("Number 10: Maid.", "ten made"),
+    ("Number 8: Mare of Easttown.", "eight, Mayor of Easttown"),
+    ("Number 2: Heir.", "two air"),
+    ("Number 3: Plane.", "three plain"),
+    ("Number 1: M3GAN.", "one Megan"),
+])
+def test_verified_rank_subtitles_keep_script_spelling_and_recognized_timing(expected, heard):
+    from movie_pipeline.subtitles import script_cues
+    recognized = [{"start": 0.25, "end": 2.75, "text": heard}]
+    assert speech_check(expected, recognized)["accepted"]
+    rebuilt = script_cues(expected, recognized)
+    assert " ".join(cue["text"] for cue in rebuilt) == expected
+    assert rebuilt[0]["start"] == 0.25
+    assert rebuilt[-1]["end"] == 2.75
+    assert all(cue["end"] > cue["start"] for cue in rebuilt)
+
+
+def test_subtitle_fallback_does_not_force_an_unverified_rank_title():
+    from movie_pipeline.subtitles import script_cues
+    recognized = [{"start": 0, "end": 2, "text": "eleven bread"}]
+    assert not speech_check("Number 10: Maid.", recognized)["accepted"]
+    assert script_cues("Number 10: Maid.", recognized) == recognized
