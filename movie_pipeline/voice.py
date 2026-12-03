@@ -445,14 +445,18 @@ def sound_key(token: str) -> str:
     return key if len(key) >= 3 or (len(word) >= 5 and len(key) >= 2) else ""
 
 
-def _aligned_tokens(planned: list[str], heard: list[str]) -> tuple[set[int], set[int]]:
+def _aligned_tokens(planned: list[str], heard: list[str], *, allow_homophones: bool = False) -> tuple[set[int], set[int]]:
     """Monotone word alignment with at most a three-token spelling join/split."""
     def spellings(token):
         if not token.isdigit():
             # Names often sound like ordinary words ("Dredd" is heard as "dread"): a sound-alike key
             # lets correctly spoken names match. Only words of 4+ letters, so short words stay exact.
             key = sound_key(token)
-            return {token, "~" + key} if key else {token}
+            forms = {token, "~" + key} if key else {token}
+            if allow_homophones:
+                from .homophones import pronunciation_forms
+                forms.update(pronunciation_forms(token))
+            return forms
         value = int(token)
         forms = {_number_spelling(value)}
         if 1000 <= value <= 2099:
@@ -523,10 +527,15 @@ def speech_check(expected: str, cues: list[dict]) -> dict:
     rank_only = (bool(re.match(r"^Number\s+\d{1,2}\s*:\s*\S", expected.strip(), re.I))
                  and len(sentences(expected)) == 1)
     rank_label_normalized = False
-    if (rank_only and len(planned) >= 3 and planned[0] == "number"
-            and planned[1].isdigit() and heard and heard[0] == planned[1]):
-        planned = planned[1:]
-        rank_label_normalized = True
+    if rank_only and len(planned) >= 3 and planned[0] == "number" and planned[1].isdigit() and heard:
+        if heard[0] == planned[1]:
+            planned = planned[1:]
+            rank_label_normalized = True
+        elif len(heard) >= 2 and heard[0] == "no" and heard[1] == planned[1]:
+            # "No. 8" is a normal ASR spelling of a rank, but only the exact
+            # requested number may normalize. A missing/wrong rank still fails.
+            heard = ["number", *heard[1:]]
+            rank_label_normalized = True
     absent_edge = {"accepted": False, "matched": 0, "required": max(1, (min(8, len(planned))+1)//2),
                    "unmatched_tokens": len(planned)}
     result = {"accepted": False, "coverage": 0.0, "precision": 0.0,
@@ -535,7 +544,7 @@ def speech_check(expected: str, cues: list[dict]) -> dict:
               "longest_unmatched_phrase": len(planned)}
     if not planned or not heard:
         return result
-    matched, heard_matches = _aligned_tokens(planned, heard)
+    matched, heard_matches = _aligned_tokens(planned, heard, allow_homophones=rank_only)
     result["rank_label_normalized"] = rank_label_normalized
     result["coverage"] = len(matched)/len(planned)
     result["precision"] = len(heard_matches)/len(heard)

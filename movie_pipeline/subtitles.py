@@ -49,7 +49,14 @@ def script_cues(text: str, cues: list[dict]) -> list[dict]:
             times[block.a + offset] = (start, end)
             matched += 1
     if matched / len(script) < MIN_MATCH_RATIO:
-        return cues
+        # Homophones and spoken-out ranks can have little spelling overlap.
+        # Rebuild only after the existing strict check proves the complete
+        # standalone announcement; never force text onto uncertain speech.
+        from .voice import sentences, speech_check
+        complete_rank = (bool(re.match(r"^Number\s+\d{1,2}\s*:\s*\S", text.strip(), re.I))
+                         and len(sentences(text)) == 1 and speech_check(text, cues)["accepted"])
+        if not complete_rank:
+            return cues
     first_start, last_end = heard[0][1], heard[-1][2]
     index = 0
     while index < len(script):
