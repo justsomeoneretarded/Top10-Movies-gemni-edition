@@ -121,7 +121,7 @@ def test_episode_gallery_respects_explicit_season_and_verified_gemini_media_id(m
     {"kind": "movie"}, {"id": True}, {"id": "7"},
     {"source": "https://www.themoviedb.org/tv/999"},
     {"source": "https://example.com/show/7"},
-    {"requested_season": "not-a-season"},
+    {"requested_season": "not-a-season"}, {"requested_season": 0}, {"requested_season": False},
 ])
 def test_unverified_gallery_identity_never_triggers_external_requests(monkeypatch, updates):
     monkeypatch.setenv("TMDB_READ_TOKEN", "test")
@@ -169,3 +169,23 @@ def test_fallback_diagnostics_retain_safe_image_failure_reason(monkeypatch, tmp_
     output = capsys.readouterr().out
     assert "insufficient_verified_stills" in output and "usable_images=1" in output
     assert "Private internal error details" not in output
+
+
+def test_native_still_detail_caps_intermediate_canvas(monkeypatch):
+    monkeypatch.setenv("VIDEO_RESOLUTION", "2160")
+    assert stills_trailer._render_size([Image.new("RGB", (1920, 1080)),
+                                       Image.new("RGB", (1280, 720))]) == (1280, 720)
+    monkeypatch.setenv("VIDEO_RESOLUTION", "720")
+    assert stills_trailer._render_size([Image.new("RGB", (3840, 2160))]) == (1280, 720)
+
+
+@pytest.mark.parametrize("data", [
+    {"season_number": True, "episodes": [episode(1)]},
+    {"season_number": 2, "episodes": [episode(1, season=2)]},
+    {"season_number": 1, "episodes": [episode(1, show=True), episode(2, season=True)]},
+])
+def test_malformed_or_wrong_season_metadata_is_not_identity_evidence(monkeypatch, data):
+    monkeypatch.setenv("TMDB_READ_TOKEN", "test")
+    monkeypatch.setattr(stills_trailer.requests, "get",
+                        lambda *args, **kwargs: SimpleNamespace(status_code=200, json=lambda: data))
+    assert list(stills_trailer.episode_candidates({**TV_FILM, "requested_season": 1})) == []

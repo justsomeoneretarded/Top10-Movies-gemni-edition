@@ -91,7 +91,9 @@ def episode_candidates(film: dict):
     if (film.get("kind") != "tv" or type(identifier) is not int or identifier <= 0
             or source != f"https://www.themoviedb.org/tv/{identifier}" or not token):
         return
-    requested = film.get("requested_season") or film.get("season")
+    requested = film.get("requested_season")
+    if requested is None:
+        requested = film.get("season")
     if isinstance(requested, dict):
         requested = requested.get("season_number")
     if requested is not None:
@@ -110,14 +112,17 @@ def episode_candidates(film: dict):
             data = response.json()
         except (requests.RequestException, ValueError, TypeError):
             continue
-        if not isinstance(data, dict) or data.get("season_number") != season:
+        if (not isinstance(data, dict) or type(data.get("season_number")) is not int
+                or data["season_number"] != season):
             continue
         episodes = data.get("episodes")
         if not isinstance(episodes, list):
             continue
         for episode in episodes[:MAX_IMAGE_ATTEMPTS]:
             if (not isinstance(episode, dict)
+                    or type(episode.get("show_id", identifier)) is not int
                     or episode.get("show_id", identifier) != identifier
+                    or type(episode.get("season_number", season)) is not int
                     or episode.get("season_number", season) != season
                     or type(episode.get("episode_number")) is not int
                     or episode["episode_number"] < 1
@@ -126,6 +131,17 @@ def episode_candidates(film: dict):
             yield {"path": episode["still_path"], "source": "tmdb_episode",
                    "production_id": identifier, "season": season,
                    "episode": episode["episode_number"]}
+
+
+
+def _render_size(images: list[Image.Image]) -> tuple[int, int]:
+    """Do not pre-upscale fallback assets and misreport them as native footage."""
+    from .video_settings import SIZES
+    requested = export_size()
+    detail = min(min(image.height, image.width * 9 / 16) for image in images)
+    if requested[1] <= detail:
+        return requested
+    return SIZES[max(height for height in SIZES if height <= detail)]
 
 
 def build(film: dict, path: Path, work: Path) -> Path:
@@ -163,7 +179,8 @@ def build(film: dict, path: Path, work: Path) -> Path:
             f"Only {len(images)} usable TMDB images for {film.get('title')} after bounded verified galleries; "
             f"a stills fallback needs {MIN_IMAGES} distinct HD images.",
             reason="insufficient_verified_stills", image_count=len(images))
-    width, height = export_size()
+    requested_height = export_size()[1]
+    width, height = _render_size(images)
     fps = 30
     frames = int(SECONDS_PER_IMAGE * fps)
     inputs, filters = [], []
@@ -189,7 +206,7 @@ def build(film: dict, path: Path, work: Path) -> Path:
         "source": f"TMDB images for {film.get('title')} (stills fallback; no trailer could be downloaded)",
         "title": film.get("title"), "stills_fallback": True,
         "images": len(images), "episode_images": episode_count, "image_provenance": provenance,
-        "requested_height": height, "render_width": width, "render_height": height,
+        "requested_height": requested_height, "render_width": width, "render_height": height,
         "source_width": min(image.width for image in images),
         "source_height": min(image.height for image in images),
         "quality_selection_version": 2,
