@@ -1,0 +1,75 @@
+name: Inspect blocked-footage recovery evidence
+on:
+  push:
+    branches: [fix/production-recovery-20261203]
+    paths: [.github/workflows/production-recovery-evidence.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VIDEO_RESOLUTION: '720'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install small diagnostic dependencies
+        run: python -m pip install 'requests>=2.32,<3' 'Pillow>=11,<12' 'cmudict>=1.0.32,<2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: warm-prepare
+          run-id: 46932579914
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Inspect verified image metadata and reproduce the fallback
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, shutil, tarfile
+          from pathlib import Path
+          import cmudict
+          words=cmudict.dict()
+          for word in ("maid","made","mare","mayor"):
+              print("PRONUNCIATION",word,words.get(word))
+          films=[]
+          def collect(value, depth=0):
+              if depth>6:
+                  return
+              if isinstance(value,dict):
+                  if value.get("title") in {"Sandeep Bhaiya","Arcane"} and ("backdrops" in value or "id" in value):
+                      films.append(value)
+                  for child in value.values():
+                      collect(child,depth+1)
+              elif isinstance(value,list):
+                  for child in value[:30]:
+                      collect(child,depth+1)
+          for archive in Path("evidence").rglob("*.tgz"):
+              with tarfile.open(archive,"r:gz") as tar:
+                  for member in tar.getmembers():
+                      if member.isfile() and member.name.endswith("research.json") and member.size<2000000:
+                          collect(json.loads(tar.extractfile(member).read()))
+          unique={}
+          for film in films:
+              unique[(film.get("title"),str(film.get("id")))]=film
+          if not unique:
+              raise SystemExit("No target production metadata found")
+          from movie_pipeline.stills_trailer import build,fetch_original
+          for film in unique.values():
+              print("IMAGE_EVIDENCE",json.dumps({k:film.get(k) for k in ("title","year","kind","id","backdrops","posters")}))
+              for image_path in film.get("backdrops",[])[:14]:
+                  image=fetch_original(image_path,Path("evidence/image-cache"))
+                  print("IMAGE_DIMENSIONS",image_path,list(image.size) if image is not None else None)
+              if film.get("title")=="Sandeep Bhaiya":
+                  if not shutil.which("ffmpeg"):
+                      print("FALLBACK_REPRODUCTION","ffmpeg unavailable; image-count evidence above")
+                      continue
+                  try:
+                      path=build(film,Path("evidence/sandeep-fallback.mp4"),Path("evidence/work"))
+                      print("FALLBACK_REPRODUCTION","success",str(path))
+                  except Exception as exc:
+                      print("FALLBACK_REPRODUCTION",type(exc).__name__,str(exc)[:600])
+          PY
