@@ -9,6 +9,9 @@ and the run, the description notes and review.html say which film used stills.
 from __future__ import annotations
 
 import io
+import hashlib
+import os
+import re
 from pathlib import Path
 
 import requests
@@ -21,6 +24,8 @@ TMDB_ORIGINAL = "https://image.tmdb.org/t/p/original"
 SECONDS_PER_IMAGE = 6.0
 MIN_IMAGES = 5
 MAX_IMAGES = 14
+MAX_IMAGE_ATTEMPTS = 28
+MAX_EPISODE_PAGES = 2
 # (zoom, horizontal offset as a share of the free margin) as functions of t in 0..1. Applied
 # with the perspective filter, which samples between pixels, so moves are smooth with no shimmer.
 MOTIONS = (
@@ -61,15 +66,103 @@ def fetch_original(path: str, cache: Path) -> Image.Image | None:
         return None
 
 
+
+class StillsFallbackError(PipelineError):
+    """Safe structured fallback evidence; never include request credentials."""
+    def __init__(self, message: str, *, reason: str, image_count: int):
+        super().__init__(message)
+        self.reason = reason
+        self.image_count = image_count
+
+
+def _image_path(value) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)", value, re.I))
+
+
+def episode_candidates(film: dict):
+    """Bounded episode galleries anchored to an already verified TMDB show ID.
+
+    This enriches a sparse backdrop gallery; it is not a new title search.
+    An explicit season never falls through into a different season.
+    """
+    identifier = film.get("tmdb_id") if film.get("tmdb_id") is not None else film.get("id")
+    token = os.getenv("TMDB_READ_TOKEN", "").strip()
+    source = film.get("tmdb_source") or film.get("source")
+    if (film.get("kind") != "tv" or type(identifier) is not int or identifier <= 0
+            or source != f"https://www.themoviedb.org/tv/{identifier}" or not token):
+        return
+    requested = film.get("requested_season") or film.get("season")
+    if isinstance(requested, dict):
+        requested = requested.get("season_number")
+    if requested is not None:
+        if isinstance(requested, bool) or not str(requested).isdigit() or int(requested) < 1:
+            return
+        seasons = [int(requested)]
+    else:
+        seasons = [1, 2]
+    for season in seasons[:MAX_EPISODE_PAGES]:
+        endpoint = f"https://api.themoviedb.org/3/tv/{identifier}/season/{season}"
+        try:
+            response = requests.get(endpoint, headers={"Authorization": "Bearer " + token},
+                                    timeout=(5, 15), allow_redirects=False)
+            if response.status_code != 200:
+                continue
+            data = response.json()
+        except (requests.RequestException, ValueError, TypeError):
+            continue
+        if not isinstance(data, dict) or data.get("season_number") != season:
+            continue
+        episodes = data.get("episodes")
+        if not isinstance(episodes, list):
+            continue
+        for episode in episodes[:MAX_IMAGE_ATTEMPTS]:
+            if (not isinstance(episode, dict)
+                    or episode.get("show_id", identifier) != identifier
+                    or episode.get("season_number", season) != season
+                    or type(episode.get("episode_number")) is not int
+                    or episode["episode_number"] < 1
+                    or not _image_path(episode.get("still_path"))):
+                continue
+            yield {"path": episode["still_path"], "source": "tmdb_episode",
+                   "production_id": identifier, "season": season,
+                   "episode": episode["episode_number"]}
+
+
 def build(film: dict, path: Path, work: Path) -> Path:
-    """Write ``path`` (and its .json record) from the film's TMDB images; raises when there are too few."""
-    images = []
-    for image_path in film.get("backdrops", [])[:MAX_IMAGES]:
+    """Use verified HD backdrops, enriching sparse TV galleries with episode stills."""
+    images, provenance = [], []
+    attempted, fingerprints = set(), set()
+
+    def append(candidate):
+        image_path = candidate.get("path")
+        if (not _image_path(image_path) or image_path in attempted
+                or len(attempted) >= MAX_IMAGE_ATTEMPTS or len(images) >= MAX_IMAGES):
+            return
+        attempted.add(image_path)
         image = fetch_original(image_path, work / "stills-fallback")
-        if image is not None and image.width >= 1280:
-            images.append(image)
+        if image is None or image.width < 1280 or image.height < 720:
+            return
+        fingerprint = hashlib.sha256(image.tobytes()).hexdigest()
+        if fingerprint in fingerprints:
+            return
+        fingerprints.add(fingerprint)
+        images.append(image)
+        provenance.append({**candidate, "width": image.width, "height": image.height,
+                           "pixel_sha256": fingerprint})
+
+    for image_path in (film.get("backdrops") or [])[:MAX_IMAGES]:
+        append({"path": image_path, "source": "tmdb_backdrop",
+                "production_id": film.get("tmdb_id") or film.get("id")})
     if len(images) < MIN_IMAGES:
-        raise PipelineError(f"Only {len(images)} usable TMDB images for {film.get('title')}; a stills fallback needs {MIN_IMAGES}.")
+        for candidate in episode_candidates(film):
+            append(candidate)
+            if len(images) >= MIN_IMAGES or len(attempted) >= MAX_IMAGE_ATTEMPTS:
+                break
+    if len(images) < MIN_IMAGES:
+        raise StillsFallbackError(
+            f"Only {len(images)} usable TMDB images for {film.get('title')} after bounded verified galleries; "
+            f"a stills fallback needs {MIN_IMAGES} distinct HD images.",
+            reason="insufficient_verified_stills", image_count=len(images))
     width, height = export_size()
     fps = 30
     frames = int(SECONDS_PER_IMAGE * fps)
@@ -89,9 +182,18 @@ def build(film: dict, path: Path, work: Path) -> Path:
            "-map", "[v]", "-map", f"{len(images)}:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
            "-c:a", "aac", "-b:a", "128k", "-t", total, path)
     if duration(path) < 25:
-        raise PipelineError("Stills fallback came out too short.")
-    save_json(path.with_suffix(".json"), {"source": f"TMDB images for {film.get('title')} (stills fallback; no trailer could be downloaded)",
-              "title": film.get("title"), "stills_fallback": True, "images": len(images), "requested_height": height,
-              "source_width": width, "source_height": height, "quality_selection_version": 2})
-    print(f"Stills fallback built for {film.get('title')}: {len(images)} TMDB images, {total:.0f}s.", flush=True)
+        raise StillsFallbackError("Stills fallback came out too short.",
+                                  reason="short_render", image_count=len(images))
+    episode_count = sum(row["source"] == "tmdb_episode" for row in provenance)
+    save_json(path.with_suffix(".json"), {
+        "source": f"TMDB images for {film.get('title')} (stills fallback; no trailer could be downloaded)",
+        "title": film.get("title"), "stills_fallback": True,
+        "images": len(images), "episode_images": episode_count, "image_provenance": provenance,
+        "requested_height": height, "render_width": width, "render_height": height,
+        "source_width": min(image.width for image in images),
+        "source_height": min(image.height for image in images),
+        "quality_selection_version": 2,
+    })
+    print(f"Stills fallback built for {film.get('title')}: {len(images)} distinct TMDB images "
+          f"({episode_count} episode stills), {total:.0f}s.", flush=True)
     return path

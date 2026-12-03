@@ -286,11 +286,15 @@ def _stills_or_raise(film: dict, root: Path, path: Path, stills_cached: bool, er
     if os.getenv("STILLS_FALLBACK", "true").strip().lower() == "false":
         raise error
     from .core import notice
-    from .stills_trailer import build
+    from .stills_trailer import StillsFallbackError, build
     try:
         built = build(film, path, root)
     except Exception as exc:  # noqa: BLE001 -- report the original download failure
-        print(f"Stills fallback unavailable for {film.get('title')} ({type(exc).__name__}).", flush=True)
+        if isinstance(exc, StillsFallbackError):
+            print(f"Stills fallback unavailable for {film.get('title')}: "
+                  f"{exc.reason}; usable_images={exc.image_count}.", flush=True)
+        else:
+            print(f"Stills fallback unavailable for {film.get('title')} ({type(exc).__name__}).", flush=True)
         raise error from None
     notice("No trailer: using stills", f"{film.get('title')} ({film.get('year')}): no trailer could be downloaded "
            f"({type(error).__name__}); its section uses official TMDB images. Consider re-running or swapping this film.", "warning")

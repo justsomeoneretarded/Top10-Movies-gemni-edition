@@ -12,11 +12,14 @@ jobs:
     timeout-minutes: 15
     env:
       VIDEO_RESOLUTION: '720'
+      TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install FFmpeg for the real fallback render
+        run: bash scripts/install_system_packages.sh ffmpeg
       - name: Install small diagnostic dependencies
         run: python -m pip install 'requests>=2.32,<3' 'Pillow>=11,<12' 'cmudict>=1.0.32,<2'
       - uses: actions/download-artifact@v4
@@ -70,6 +73,15 @@ jobs:
                   try:
                       path=build(film,Path("evidence/sandeep-fallback.mp4"),Path("evidence/work"))
                       print("FALLBACK_REPRODUCTION","success",str(path))
+                      from movie_pipeline.core import duration,ffmpeg
+                      record=json.loads(path.with_suffix(".json").read_text())
+                      print("RECOVERED_FALLBACK",json.dumps(record))
+                      assert record["images"]>=5 and record["episode_images"]>0
+                      assert len({row["pixel_sha256"] for row in record["image_provenance"]})>=5
+                      assert duration(path)>=25
+                      ffmpeg("-xerror","-i",path,"-f","null","-")
+                      print("RECOVERED_FALLBACK_FULL_DECODE","passed")
                   except Exception as exc:
                       print("FALLBACK_REPRODUCTION",type(exc).__name__,str(exc)[:600])
+                      raise
           PY
