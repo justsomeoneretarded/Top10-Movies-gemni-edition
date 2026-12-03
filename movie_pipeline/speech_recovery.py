@@ -12,7 +12,7 @@ from pathlib import Path
 from . import voice
 from .core import PipelineError, duration, ffmpeg, key, save_json
 
-POLICY_VERSION = "speech-recovery-v1"
+POLICY_VERSION = "speech-recovery-v2-phonetic-ranks"
 
 
 class SpeechRecoveryError(PipelineError):
