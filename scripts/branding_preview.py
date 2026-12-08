@@ -28,7 +28,8 @@ def main():
     render_ident(video,args.output_dir/"work")
     contact = Image.new("RGB",(960,432),"#101014")
     draw = ImageDraw.Draw(contact)
-    for i,t in enumerate((.10,.35,.60,.85,1.2,1.85)):
+    for i,phase in enumerate((.05,.15,.27,.40,.62,.85)):
+        t = phase*IDENT_SECONDS
         x,y=(i%3)*320,(i//3)*216
         frame=ident_frame(t,640,360).resize((320,180),Image.Resampling.LANCZOS)
         contact.paste(frame,(x,y))
