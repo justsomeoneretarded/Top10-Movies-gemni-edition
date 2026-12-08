@@ -9,8 +9,8 @@ from movie_pipeline.branding import IDENT_SECONDS, ident_audio, ident_frame, log
 
 def test_light_entry_moves_and_resolves_without_a_static_fade():
     # Actual pixel changes, not an assertion about a filter-string spelling.
-    times = (.0,.23,.47,.73,1.0,1.45,1.9,IDENT_SECONDS)
-    frames = [np.asarray(ident_frame(t,320,180)) for t in times]
+    times = (0,.10,.20,.32,.44,.63,.83,1)
+    frames = [np.asarray(ident_frame(t*IDENT_SECONDS,320,180)) for t in times]
     assert frames[0].max() < 12
     assert frames[-1].max() == 0
     differences = [np.mean(np.abs(a.astype(float)-b)) for a,b in zip(frames,frames[1:])]
@@ -24,13 +24,14 @@ def test_light_entry_moves_and_resolves_without_a_static_fade():
 
 
 def test_ident_frame_is_deterministic_native_sized_and_has_no_jitter():
-    first = ident_frame(.62,640,360)
-    second = ident_frame(.62,640,360)
+    first = ident_frame(.27*IDENT_SECONDS,640,360)
+    second = ident_frame(.27*IDENT_SECONDS,640,360)
     assert first.size == (640,360)
     assert np.array_equal(np.asarray(first),np.asarray(second))
     # After the lights resolve, the geometric logo is steady.
-    a = np.asarray(ident_frame(1.65,320,180)).astype(float)
-    b = np.asarray(ident_frame(1.9,320,180)).astype(float)
+    a = np.asarray(ident_frame(.72*IDENT_SECONDS,320,180)).astype(float)
+    b = np.asarray(ident_frame(.83*IDENT_SECONDS,320,180)).astype(float)
+    assert a[:,:,0].max() > 180  # A resolved M, rather than two black frames.
     assert np.mean(np.abs(a-b)) < .1
 
 
@@ -46,14 +47,14 @@ def test_logo_still_is_clean_and_does_not_need_external_assets(tmp_path):
 def test_original_sting_has_two_hits_clean_endpoints_and_safe_peak():
     rate = 16000
     audio = ident_audio(rate=rate)
-    assert audio.shape == (round(IDENT_SECONDS*rate),2)
+    assert audio.shape == (rate,2)  # Exactly one second, including the release.
     assert np.isfinite(audio).all()
     assert .05 < np.max(np.abs(audio)) <= .65
-    assert np.max(np.abs(audio[:round(.22*rate)])) == 0
+    assert np.max(np.abs(audio[:round(.095*IDENT_SECONDS*rate)])) == 0
     assert np.max(np.abs(audio[-1])) == 0
-    energy = lambda a,b: float(np.mean(audio[round(a*rate):round(b*rate)]**2))
-    assert energy(.24,.39) > energy(.63,.75)
-    assert energy(.80,.95) > energy(1.4,1.6)
+    energy = lambda a,b: float(np.mean(audio[round(a*IDENT_SECONDS*rate):round(b*IDENT_SECONDS*rate)]**2))
+    assert energy(.11,.17) > energy(.275,.325)
+    assert energy(.35,.42) > energy(.68,.78)
     # Smooth synthesis must not introduce one-sample clicks.
     assert np.max(np.abs(np.diff(audio,axis=0))) < .1
 

@@ -15,8 +15,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw
 
-IDENT_SECONDS = 2.3
+IDENT_SECONDS = 1.0
 IDENT_FPS = 30
+# Keep the authored keyframes on their original clock while removing the long
+# entrance/hold from exports. Sound onsets follow the same shortened timeline.
+_ANIMATION_SECONDS = 2.3
 
 
 def _ease(start: float, end: float, value: float) -> float:
@@ -118,7 +121,7 @@ def _ribbons(t: float, width: int, height: int) -> Image.Image:
 def ident_frame(time: float, width: int = 1280, height: int = 720,
                 seconds: float = IDENT_SECONDS, *, _layers=None) -> Image.Image:
     """Render a deterministic animation frame for previews and visual QA."""
-    t = max(0.0,min(IDENT_SECONDS,float(time)*IDENT_SECONDS/seconds))
+    t = max(0.0,min(_ANIMATION_SECONDS,float(time)*_ANIMATION_SECONDS/seconds))
     symbol, wordmark = _layers if _layers is not None else _logo_layers(width,height)
     base = Image.new("RGB",(width,height),(3,3,6))
     lights = _ribbons(t,width,height)
@@ -147,7 +150,7 @@ def ident_frame(time: float, width: int = 1280, height: int = 720,
         label = wordmark.copy()
         label.putalpha(label.getchannel("A").point(lambda v:round(v*label_alpha)))
         canvas.alpha_composite(label)
-    fade = 1-_ease(IDENT_SECONDS-.18,IDENT_SECONDS,t)
+    fade = 1-_ease(_ANIMATION_SECONDS-.18,_ANIMATION_SECONDS,t)
     return Image.blend(Image.new("RGB",canvas.size),canvas.convert("RGB"),fade)
 
 
@@ -161,7 +164,7 @@ def ident_audio(seconds: float = IDENT_SECONDS, rate: int = 48000) -> np.ndarray
         raise ValueError("Ident duration and sample rate must be positive.")
     t = np.arange(round(rate*seconds),dtype=np.float64)/rate
     audio = np.zeros((len(t),2),dtype=np.float64)
-    time_scale = seconds/IDENT_SECONDS
+    time_scale = seconds/_ANIMATION_SECONDS
     for at,fundamental,gain,pan in ((.23,58.27,.29,-.10),(.79,77.78,.30,.10)):
         x = np.maximum(0,t-at*time_scale)
         attack = 1-np.exp(-x/.008)
