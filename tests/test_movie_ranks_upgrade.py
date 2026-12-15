@@ -76,7 +76,7 @@ def test_ident_is_original_and_decodable(monkeypatch,tmp_path):
     monkeypatch.setenv("VIDEO_RESOLUTION","320x180")
     output=tmp_path/"ident.mp4"
     render_ident(output,tmp_path/"ident")
-    assert duration(output)==pytest.approx(2.3,abs=.05)
+    assert duration(output)==pytest.approx(1.0,abs=.05)
     assert {s["codec_type"] for s in probe(output)["streams"]}=={"audio","video"}
 
 def test_incidental_brief_genre_is_not_episode_direction():

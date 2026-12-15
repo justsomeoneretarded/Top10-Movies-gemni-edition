@@ -231,6 +231,7 @@ def install_build_pool(monkeypatch, photo=True):
 
 
 def test_ten_outputs_keep_original_first_two_pixels_and_explain_repairs(monkeypatch, tmp_path):
+    monkeypatch.setenv("THUMBNAIL_TEXT", "off")  # compares the bare compositions; text is tested separately
     pool = install_build_pool(monkeypatch)
     films = [{"title": "One"}, {"title": "Two"}, {"title": "Three"}]
     output, work = tmp_path / "output", tmp_path / "work"
