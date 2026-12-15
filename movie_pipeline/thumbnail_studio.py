@@ -4,6 +4,8 @@ Options 1 and 2 retain their established hero/panel composition. Alternatives
 compare actual source crops for phone readability, preserved faces and diversity.
 Photo discovery is independently sourced; exact-title publicity stills are an
 explicit fallback. No model score claims to predict click-through performance.
+Half of the ten designs (1, 3, 5, 7, 9) get a big number and one to three punchy words, placed where
+they cover no face (see thumbnail_text); THUMBNAIL_TEXT=off keeps every design text-free.
 """
 from __future__ import annotations
 
@@ -1020,8 +1022,41 @@ def build(films: list[dict], trailers: list[Path], shot_sets: list[list[dict]], 
     rendered_images = []
     grade = profile["grade"]
 
+    from . import thumbnail_text
+    text_plans = thumbnail_text.text_plans(title, phrases, len(films), genre) if thumbnail_text.enabled() else []
+    text_state = {"placed": 0, "owed": 0}
+
+    def add_text(number: int, image: Image.Image) -> tuple[Image.Image, dict | None]:
+        """Odd designs (1, 3, 5, 7, 9) get text; a design with no face-free spot passes it to the next one."""
+        state = text_state
+        if state["placed"] >= len(text_plans) or not (number % 2 or state["owed"]):
+            return image, None
+        texted, info = image, None
+        # The next plan first; a shorter remaining plan when its words do not fit beside the faces.
+        for index in range(state["placed"], len(text_plans)):
+            try:
+                texted, info = thumbnail_text.apply(image, text_plans[index])
+            except (OSError, ValueError, RuntimeError, cv2.error) as exc:
+                print(f"Thumbnail {number}: text skipped ({type(exc).__name__}).", flush=True)
+                texted, info = image, None
+                break
+            if info is not None:
+                text_plans.insert(state["placed"], text_plans.pop(index))
+                break
+        if info is None:
+            if number % 2:
+                state["owed"] += 1
+            return image, {"skipped": "no face-free space"} if number % 2 else None
+        if not number % 2:
+            state["owed"] -= 1
+        state["placed"] += 1
+        return texted, info
+
     def save_design(number: int, image: Image.Image, style: str, chosen: list[Candidate], **extra):
         image = image.convert("RGB")
+        image, text_info = add_text(number, image) if style != "typographic-fallback" else (image, None)
+        if text_info is not None:
+            extra["text"] = text_info
         from .editorial_policy import explicit_genre
         accent = {"action":"#e52a35", "adventure":"#df8c27", "horror":"#b92338",
                   "comedy":"#f4ba32", "romance":"#db6686", "scifi":"#339db9"}.get(explicit_genre(title, brief), "#d92935")

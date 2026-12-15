@@ -82,6 +82,8 @@ Additional reports:
 
 The default thumbnail path remains actual images/frames composed locally. Gemini native image-generation APIs have no documented free API tier, so they are not called.
 
+Thumbnails 1, 3, 5, 7 and 9 get channel-style text: a big yellow countdown number and 1–3 punchy words ("10 FREAKING GOOD", "10 INSANE" over a red band with the list's subject). Faces are found on the finished picture and the text goes only where no face is, shrinking first; if no clear spot fits, the next design takes the text. Set the `THUMBNAIL_TEXT` variable to `off` to keep all ten text-free.
+
 ## Controls and validation
 
 Useful optional repository variables include GEMINI_TEXT_MODEL, GEMINI_VISION_MODEL, GEMINI_RESEARCH_MODE, GEMINI_RESEARCH_MODEL, GEMINI_TTS_MODEL, GEMINI_MAX_REQUESTS, GEMINI_MAX_VIDEO_SECONDS, GEMINI_MIN_INTERVAL_SECONDS, GEMINI_MAX_RETRIES and GEMINI_TIMEOUT_SECONDS. The application rejects models outside its free-tier allowlist.
