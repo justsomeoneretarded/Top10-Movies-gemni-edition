@@ -7,7 +7,7 @@ def test_workflow_has_checked_4k_option_and_never_interpolates_inputs_in_shell()
     # BaseLoader preserves GitHub's YAML 'on' key instead of interpreting it as a boolean.
     data = yaml.load(Path(".github/workflows/generate-video.yml").read_text(), Loader=yaml.BaseLoader)
     inputs = data["on"]["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"title", "description", "movies", "content_type", "narrator", "tts_model", "narration_speed", "duration_minutes", "try_4k", "ai_backend"}
+    assert set(inputs) == {"title", "description", "movies", "content_type", "narrator", "tts_model", "narration_speed", "duration_minutes", "try_4k", "ai_backend", "upload_youtube"}
     assert "fact_check" not in inputs
     assert inputs["content_type"]["type"] == "choice"
     assert inputs["content_type"]["default"] == "Movies"
@@ -20,6 +20,9 @@ def test_workflow_has_checked_4k_option_and_never_interpolates_inputs_in_shell()
     assert inputs["try_4k"]["type"] == "boolean"
     assert inputs["try_4k"]["default"] == "true"
     assert inputs["try_4k"]["required"] == "true"
+    assert inputs["upload_youtube"]["type"] == "boolean" and inputs["upload_youtube"]["default"] == "true"
+    assert data["on"]["workflow_call"]["inputs"]["upload_youtube"]["default"] == "true"
+    assert data["jobs"]["youtube"]["needs"] == "produce"
     assert inputs["tts_model"]["type"] == "choice"
     assert inputs["tts_model"]["default"] == "original"
     assert inputs["tts_model"]["options"] == ["original", "turbo", "nano"]

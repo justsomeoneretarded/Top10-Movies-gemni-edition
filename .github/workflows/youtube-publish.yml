@@ -1,0 +1,65 @@
+name: Publish a finished video to YouTube
+# Upload a finished video from an earlier Generate Video run, without making it again. Use it to retry a
+# failed upload or to post a run made with 'Upload to YouTube' unticked. A run is never uploaded twice:
+# the uploader checks the channel for that run's tag first, and a re-run only finishes what was missed
+# (subtitles, playlist). The finished package is kept for 2 days after its run.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The run ID of the finished video (the number in the run's web address)
+        type: string
+        required: true
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: youtube-upload-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Find the finished video in that run
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.run_id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]] || { echo "::error::Enter the run ID number."; exit 1; }
+          name=$(gh api "repos/$REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false) | .name | select(test("^movie-video-[0-9]+$"))] | first // ""')
+          [ -n "$name" ] || { echo "::error::That run has no finished video package (packages last 2 days)."; exit 1; }
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install the YouTube client
+        run: python -m pip install "--only-binary=:all:" 'google-api-python-client==2.187.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.source.outputs.artifact }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: upload/
+      - name: Upload to YouTube and schedule it
+        env:
+          YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+          YOUTUBE_CHANNEL_ID: ${{ vars.YOUTUBE_CHANNEL_ID }}
+          YOUTUBE_PUBLISH_HOURS_UTC: ${{ vars.YOUTUBE_PUBLISH_HOURS_UTC }}
+          YOUTUBE_PLAYLIST: ${{ vars.YOUTUBE_PLAYLIST }}
+          SOURCE_RUN: ${{ inputs.run_id }}
+        run: python -m scripts.youtube_upload upload --run-id "$SOURCE_RUN"
+      - name: Keep the upload receipt (no credentials)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-upload-${{ github.run_id }}
+          path: upload/youtube-upload.json
+          if-no-files-found: ignore
+          retention-days: 30

@@ -69,6 +69,27 @@ Registered IDs start with voice_ or voicekey_. Repository variables with these n
 
 Without a registered matching voice, the reference uses Original Chatterbox. A backend is locked for the episode: initial Gemini unavailability may choose local before any Gemini take; once a Gemini take exists, a later failure asks for a retry with the same identity. Parallel voice warm-up is disabled for registered Gemini voices to prevent mixed-speaker archives. Normal local voice warm-up remains available.
 
+## Automatic YouTube upload
+
+Generate Video — Gemini uploads the finished video by default (untick **Upload to YouTube** to skip it), the same way the
+soundtrack channel does. Before any work starts the run checks the login settings; after the video is finished,
+the `youtube` job uploads it as **private, scheduled** for the next free daily slot, then sets `thumbnail-01.jpg`,
+adds `subtitles.srt` as the English subtitle track and, if set, adds it to a playlist. A run never posts twice:
+every upload is tagged with its run, and running it again only finishes what was missed.
+
+| Setting | Kind | Purpose |
+|---|---|---|
+| `YOUTUBE_OAUTH_JSON` | secret | `{"client_id": "...", "client_secret": "...", "refresh_token": "..."}` for the channel (scope `youtube.force-ssl`) |
+| `YOUTUBE_CHANNEL_ID` | variable | The channel's `UC...` ID; the upload stops if the login is for another channel |
+| `YOUTUBE_PUBLISH_HOURS_UTC` | variable (optional) | Daily publish hours in UTC, e.g. `15` (default, 18:00 Ethiopia time) or `9,15` |
+| `YOUTUBE_PLAYLIST` | variable (optional) | Playlist to add each video to (created if missing) |
+
+To retry a failed upload, or post a run made with the box unticked, run **Publish a finished video to YouTube**
+with that run's ID (within 2 days, while its package is kept).
+
+End screens cannot be added automatically: YouTube's API has no end-screen support. In YouTube Studio open the
+video → Editor → End screen → **Import from video**, and pick an earlier video; it copies the whole layout in one click.
+
 ## Output and diagnostics
 
 The normal downloadable package is retained: final video, subtitles, title/description, chapters, ten thumbnails, credits and technical reports. An optional comparison export keeps its existing control.
