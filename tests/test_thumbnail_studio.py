@@ -177,3 +177,45 @@ def test_countdown_design_parts():
     assert studio.count_parts("Best Horror Movies Ever", [], 7, "horror") == ("7", ["MUST", "WATCH"], "HORROR")
     image = studio.count_headline(Image.new("RGB", (1280, 720), (90, 90, 90)), "10", ["MUST", "WATCH"], "2026")
     assert image.size == (1280, 720)
+
+
+def test_half_the_designs_get_face_free_text(offline, tmp_path, monkeypatch):
+    monkeypatch.delenv("THUMBNAIL_TEXT", raising=False)
+    import movie_pipeline.thumbnail_text as text
+    monkeypatch.setattr(text, "face_zones", lambda image: [(500, 0, 1280, 720)])  # a face fills the right side
+    report = studio.build(films(), [], [], ["Freaking good"], tmp_path, tmp_path / "work", title="Top 3 Insane Prison Escape Movies")
+    texted = [r for r in report if r.get("text", {}).get("words")]
+    assert [r["file"] for r in texted] == [f"thumbnail-{n:02}.jpg" for n in (1, 3, 5, 7, 9)]
+    assert len({r["text"]["words"] for r in texted}) == 5
+    assert all(r["text"]["box"][2] <= 500 for r in texted)  # never over the face
+    assert texted[0]["text"]["number"] == "3" and texted[0]["text"]["words"] == "FREAKING GOOD"
+
+
+def test_text_moves_to_the_next_design_when_no_face_free_space(offline, tmp_path, monkeypatch):
+    monkeypatch.delenv("THUMBNAIL_TEXT", raising=False)
+    import movie_pipeline.thumbnail_text as text
+    calls = []
+    def zones(image):
+        calls.append(1)
+        return [(0, 0, 1280, 720)] if len(calls) <= 5 else []  # design 1 is all face (five plans tried)
+    monkeypatch.setattr(text, "face_zones", zones)
+    report = studio.build(films(), [], [], ["x"], tmp_path, tmp_path / "work", title="Top 10 movies")
+    assert report[0]["text"] == {"skipped": "no face-free space"}
+    assert [r["file"][10:12] for r in report if r.get("text", {}).get("words")] == ["02", "03", "05", "07", "09"]
+
+
+def test_text_can_be_turned_off(offline, tmp_path, monkeypatch):
+    monkeypatch.setenv("THUMBNAIL_TEXT", "off")
+    report = studio.build(films(), [], [], ["x"], tmp_path, tmp_path / "work")
+    assert not any("text" in r for r in report)
+
+
+def test_text_plans_follow_the_reference_style():
+    import movie_pipeline.thumbnail_text as text
+    plans = text.text_plans("5 Insane Prison Escape Movies", ["Non Stop Fight"], 5, "action")
+    assert [p["layout"] for p in plans] == ["stack", "band", "headline", "split", "stack"]
+    assert plans[0] == {"number": "5", "words": "NON STOP FIGHT", "tag": "", "layout": "stack"}
+    assert plans[1]["words"] == "INSANE" and plans[1]["tag"] == "PRISON ESCAPE"
+    assert len(plans[2]["words"].split()) == 1
+    block = text.render_block(plans[1], 100)
+    assert block.mode == "RGBA" and block.width > block.height
