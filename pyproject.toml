@@ -18,7 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 thumbnails = ["rembg[cpu]==2.0.67"]
 voice = ["chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2"]
-test = ["pytest>=8,<9", "PyYAML>=6,<7"]
+test = ["pytest>=8,<9", "PyYAML>=6,<7", "google-api-python-client==2.187.0"]
 
 [project.scripts]
 movie-pipeline = "movie_pipeline.cli:main"

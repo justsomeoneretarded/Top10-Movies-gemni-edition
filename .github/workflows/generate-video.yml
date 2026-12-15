@@ -102,6 +102,11 @@ on:
         required: true
         type: boolean
         default: true
+      upload_youtube:
+        description: "Upload to YouTube when finished: scheduled, with thumbnail and subtitles (needs YOUTUBE_OAUTH_JSON and YOUTUBE_CHANNEL_ID)"
+        required: true
+        type: boolean
+        default: true
 
   workflow_call:
     inputs:
@@ -133,6 +138,9 @@ on:
         type: string
         default: Auto
       try_4k:
+        type: boolean
+        default: true
+      upload_youtube:
         type: boolean
         default: true
 
@@ -202,6 +210,14 @@ jobs:
       OLLAMA_MODELS: ${{ github.workspace }}/work/ollama-models
       PYTHONUNBUFFERED: '1'
     steps:
+      - name: Check the YouTube settings before any work (only when uploading)
+        if: inputs.upload_youtube
+        env:
+          YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+          YOUTUBE_CHANNEL_ID: ${{ vars.YOUTUBE_CHANNEL_ID }}
+        run: |
+          [ -n "$YOUTUBE_OAUTH_JSON" ] || { echo "::error::Add the YOUTUBE_OAUTH_JSON secret (Settings > Secrets and variables > Actions), or untick 'Upload to YouTube'."; exit 1; }
+          [[ "$YOUTUBE_CHANNEL_ID" =~ ^UC[A-Za-z0-9_-]{22}$ ]] || { echo "::error::Set the YOUTUBE_CHANNEL_ID variable to the channel's UC... ID, or untick 'Upload to YouTube'."; exit 1; }
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -1667,3 +1683,42 @@ jobs:
         with:
           path: work/speech-verifier-model
           key: models-cpu-speech-verifier-v1-${{ runner.os }}
+
+  youtube:
+    # Same as the soundtrack channel: private upload scheduled for the next free daily slot,
+    # then the thumbnail, the English subtitles and an optional playlist. Never posts twice per run.
+    needs: produce
+    if: ${{ !cancelled() && inputs.upload_youtube && needs.produce.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    concurrency:
+      group: youtube-upload-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install the YouTube client
+        run: python -m pip install "--only-binary=:all:" 'google-api-python-client==2.187.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: movie-video-${{ github.run_number }}
+          path: upload/
+      - name: Upload to YouTube and schedule it
+        env:
+          YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+          YOUTUBE_CHANNEL_ID: ${{ vars.YOUTUBE_CHANNEL_ID }}
+          YOUTUBE_PUBLISH_HOURS_UTC: ${{ vars.YOUTUBE_PUBLISH_HOURS_UTC }}
+          YOUTUBE_PLAYLIST: ${{ vars.YOUTUBE_PLAYLIST }}
+        run: python -m scripts.youtube_upload upload
+      - name: Keep the upload receipt (no credentials)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-upload-${{ github.run_id }}-${{ github.run_attempt }}
+          path: upload/youtube-upload.json
+          if-no-files-found: ignore
+          retention-days: 30
