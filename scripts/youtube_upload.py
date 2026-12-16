@@ -3,7 +3,8 @@
 Works the same way as the soundtrack channel's uploader. Authorization uses the YOUTUBE_OAUTH_JSON
 secret (client_id, client_secret, refresh_token) and checks it belongs to the YOUTUBE_CHANNEL_ID
 channel. The video uploads as private with YouTube's own scheduler set to the next free daily slot
-(YOUTUBE_PUBLISH_HOURS_UTC, default 15 = 18:00 Ethiopia time); then thumbnail-01.jpg and the
+(YOUTUBE_PUBLISH_HOURS_UTC, default 15 = 18:00 Ethiopia time); then the most clickable thumbnail
+(thumbnail-choice.json from the studio, else thumbnail-01.jpg) and the
 English subtitles (subtitles.srt) are added, and optionally a playlist (YOUTUBE_PLAYLIST).
 
 End screens cannot be set here: the YouTube Data API has no end-screen endpoint.
@@ -90,9 +91,20 @@ def next_slot(taken, now, hours):
     raise UploadError("No free publication slot in the next year")
 
 
+def chosen_thumbnail(folder):
+    """The studio's most clickable design (thumbnail-choice.json), else thumbnail-01.jpg."""
+    try:
+        name = json.loads((folder / "thumbnail-choice.json").read_text(encoding="utf-8"))["file"]
+        if re.fullmatch(r"thumbnail-\d{2}\.jpg", name) and (folder / name).is_file():
+            return folder / name
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return folder / "thumbnail-01.jpg"
+
+
 def load_kit(folder):
     folder = Path(folder)
-    video, thumbnail = folder / "final-video.mp4", folder / "thumbnail-01.jpg"
+    video, thumbnail = folder / "final-video.mp4", chosen_thumbnail(folder)
     for path in (video, thumbnail, folder / "recommended-title.txt", folder / "description.txt"):
         if not path.is_file() or path.stat().st_size == 0:
             raise UploadError(f"Missing {path.name}; upload only a complete finished package")
@@ -230,7 +242,7 @@ def upload(kit, service, channel, run_id, now=None, hours=None, playlist_name=""
     print(f"YouTube accepted the video: {url}", flush=True)
     return {"status": "scheduled", "video_id": video_id, "url": url, "title": kit["title"],
             "publish_at": body["status"]["publishAt"], "run_id": run_id,
-            "thumbnail": set_thumbnail(service, video_id, kit["thumbnail"]),
+            "thumbnail": set_thumbnail(service, video_id, kit["thumbnail"]), "thumbnail_file": kit["thumbnail"].name,
             "subtitles": add_subtitles(service, video_id, kit["subtitles"]),
             "playlist": _playlist(service, video_id, playlist_name)}
 
@@ -294,7 +306,7 @@ def summary(receipt):
     eat = when.astimezone(timezone(timedelta(hours=3)))
     return (f"### YouTube\n\n- **Video:** {receipt['url']}\n- **Title:** {receipt['title']}\n"
             f"- **Goes public:** {eat:%A %d %B %Y, %H:%M} Ethiopia time ({receipt['publish_at']})\n"
-            f"- **Thumbnail:** {'set' if receipt['thumbnail'] else 'not set — add it in Studio'}\n"
+            f"- **Thumbnail:** {receipt.get('thumbnail_file', '') + ' set' if receipt['thumbnail'] else 'not set — add it in Studio'}\n"
             f"- **Subtitles:** {'English track added' if receipt['subtitles'] else 'not added — upload subtitles.srt in Studio'}\n"
             f"- **Playlist:** {receipt.get('playlist') or 'none'}\n" + end_screen)
 
