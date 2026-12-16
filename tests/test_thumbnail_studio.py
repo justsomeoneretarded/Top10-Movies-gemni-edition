@@ -182,12 +182,12 @@ def test_countdown_design_parts():
 def test_half_the_designs_get_face_free_text(offline, tmp_path, monkeypatch):
     monkeypatch.delenv("THUMBNAIL_TEXT", raising=False)
     import movie_pipeline.thumbnail_text as text
-    monkeypatch.setattr(text, "face_zones", lambda image: [(500, 0, 1280, 720)])  # a face fills the right side
+    monkeypatch.setattr(text, "face_zones", lambda image: [(760, 0, 1280, 720)])  # a face fills the right side
     report = studio.build(films(), [], [], ["Freaking good"], tmp_path, tmp_path / "work", title="Top 3 Insane Prison Escape Movies")
     texted = [r for r in report if r.get("text", {}).get("words")]
     assert [r["file"] for r in texted] == [f"thumbnail-{n:02}.jpg" for n in (1, 3, 5, 7, 9)]
     assert len({r["text"]["words"] for r in texted}) == 5
-    assert all(r["text"]["box"][2] <= 500 for r in texted)  # never over the face
+    assert all(r["text"]["box"][2] <= 760 for r in texted)  # never over the face
     assert texted[0]["text"]["number"] == "3" and texted[0]["text"]["words"] == "FREAKING GOOD"
 
 
@@ -213,9 +213,53 @@ def test_text_can_be_turned_off(offline, tmp_path, monkeypatch):
 def test_text_plans_follow_the_reference_style():
     import movie_pipeline.thumbnail_text as text
     plans = text.text_plans("5 Insane Prison Escape Movies", ["Non Stop Fight"], 5, "action")
-    assert [p["layout"] for p in plans] == ["stack", "band", "headline", "split", "stack"]
-    assert plans[0] == {"number": "5", "words": "NON STOP FIGHT", "tag": "", "layout": "stack"}
+    assert [p["layout"] for p in plans] == ["line", "band", "accent", "line", "accent"]
+    assert plans[0] == {"number": "5", "words": "NON STOP FIGHT", "tag": "", "layout": "line"}
     assert plans[1]["words"] == "INSANE" and plans[1]["tag"] == "PRISON ESCAPE"
-    assert len(plans[2]["words"].split()) == 1
     block = text.render_block(plans[1], 100)
-    assert block.mode == "RGBA" and block.width > block.height
+    assert block.mode == "RGBA" and block.width > 4 * block.height  # one line, not a stack
+
+
+def test_text_is_one_line_on_the_bottom_edge_beside_faces():
+    import movie_pipeline.thumbnail_text as text
+    from PIL import Image
+    plan = text.text_plans("Top 10 Insane Movies", ["Freaking good"], 10, "action")[0]
+    zones = [(640, 120, 1000, 700)]  # a big face right of centre, down to the bottom
+    block, x, y, anchor, unit = text.place(plan, zones)
+    assert anchor in {"bottom-left", "bottom-right"}
+    assert x + block.width <= 640 or x >= 1000
+    letters_bottom = y + block.height - block.info["below"]
+    assert 720 - 30 <= letters_bottom <= 720  # sits on the bottom edge
+    picture, info = text.apply(Image.new("RGB", (1280, 720), (90, 60, 40)), plan)
+    assert info["position"] == "bottom" and info["box"][3] >= 700
+
+
+def test_the_most_clickable_design_is_chosen_for_upload(offline, tmp_path, monkeypatch):
+    import json
+    import movie_pipeline.thumbnail_pick as pick
+    monkeypatch.delenv("THUMBNAIL_TEXT", raising=False)
+    files = {}
+    def local(image, entry, chosen):
+        files[id(image)] = entry["file"]
+        return {"thumbnail-01.jpg": 3.0, "thumbnail-04.jpg": 2.0}.get(entry["file"], 1.0)
+    # Locally number one looks best, but the vision model finds design 4 far more clickable.
+    monkeypatch.setattr(pick, "local_score", local)
+    monkeypatch.setattr(pick, "vision_verdict", lambda image, label, hint: 10.0 if files[id(image)] == "thumbnail-04.jpg" else 1.0)
+    report = studio.build(films(), [], [], ["x"], tmp_path, tmp_path / "work", title="Top 3 movies")
+    choice = json.loads((tmp_path / "thumbnail-choice.json").read_text())
+    assert choice["file"] == "thumbnail-04.jpg" and choice["vision_rated"] == 6
+    assert choice["ranking"][1]["file"] == "thumbnail-01.jpg"
+    assert all("click_score" in entry for entry in report)
+
+
+def test_choice_falls_back_to_local_evidence_without_vision(monkeypatch):
+    import movie_pipeline.thumbnail_pick as pick
+    from PIL import Image
+    from movie_pipeline import scenes
+    monkeypatch.setattr(scenes, "enabled", lambda: False)
+    flat, busy = Image.new("RGB", (1280, 720), (60, 60, 60)), Image.effect_noise((1280, 720), 90).convert("RGB")
+    report = [{"file": "thumbnail-01.jpg", "style": "hero"}, {"file": "thumbnail-02.jpg", "style": "split",
+              "text": {"words": "INSANE"}}, {"file": "thumbnail-03.jpg", "style": "typographic-fallback"}]
+    choice = pick.choose([flat, busy, busy], report, [[], [], []])
+    assert choice["file"] == "thumbnail-02.jpg" and choice["vision_rated"] == 0
+    assert choice["ranking"][-1]["file"] == "thumbnail-03.jpg"

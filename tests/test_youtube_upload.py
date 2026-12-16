@@ -192,3 +192,16 @@ def test_playlist_is_found_or_created(kit):
     service.inserted, service.videos_on_channel = None, []
     yt.upload(kit, service, CHANNEL, "8", now=NOON, hours=(15,), playlist_name="movie rankings")
     assert len(service.playlists_on_channel) == 1 and len(service.playlist_items) == 2
+
+
+def test_the_studio_choice_is_uploaded_as_thumbnail(kit):
+    folder = kit["folder"]
+    (folder / "thumbnail-07.jpg").write_bytes(b"\xff\xd8\xff" + b"\0" * 100)
+    (folder / "thumbnail-choice.json").write_text(json.dumps({"file": "thumbnail-07.jpg"}))
+    assert yt.load_kit(folder)["thumbnail"].name == "thumbnail-07.jpg"
+    (folder / "thumbnail-choice.json").write_text(json.dumps({"file": "../secret.jpg"}))
+    assert yt.load_kit(folder)["thumbnail"].name == "thumbnail-01.jpg"
+    service = FakeYouTube()
+    (folder / "thumbnail-choice.json").write_text(json.dumps({"file": "thumbnail-07.jpg"}))
+    receipt = yt.upload(yt.load_kit(folder), service, CHANNEL, "9", now=NOON, hours=(15,))
+    assert receipt["thumbnail_file"] == "thumbnail-07.jpg" and "thumbnail-07.jpg set" in yt.summary(receipt)

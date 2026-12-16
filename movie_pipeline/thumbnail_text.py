@@ -1,10 +1,11 @@
 """Bold channel-style text on half of the thumbnails, placed where it covers no face.
 
-The look follows the channel's reference thumbnails: a huge yellow countdown number and one to three
-punchy words ("5 FREAKING GOOD", "7 NON STOP FIGHT", "5 INSANE", "5 INSANE / PRISON ESCAPE" on a red band),
-heavy black outline, soft shadow. Faces are found on the finished picture and the text block goes to the
-largest clear spot (left, right, bottom, top or a corner); it shrinks before it would touch a face, and
-when no clear spot is big enough the design is left text-free and the next design takes the text instead.
+The look follows the channel's reference thumbnails: a yellow countdown number and one to three punchy
+words ("10 FREAKING GOOD", "10 NON STOP FIGHT", "10 INSANE" + a red "PRISON ESCAPE" tag), heavy black
+outline, soft shadow, all on ONE line sitting on the bottom edge of the picture. Faces are found on the
+finished picture: the line goes bottom-centre, or bottom-left / bottom-right when a face is in the way, and
+shrinks before it would touch a face; when no clear spot fits, the design stays text-free and the next
+design takes the text instead.
 
 THUMBNAIL_TEXT=off turns text off; anything else (the default) puts text on five of the ten designs.
 """
@@ -24,7 +25,8 @@ RED = (222, 24, 34)
 WHITE = (255, 255, 255)
 TEXT_TARGET = 5          # designs with text out of ten
 MARGIN = 40
-MIN_UNIT, MAX_UNIT = 56, 140   # word letter height range in pixels
+MIN_UNIT, MAX_UNIT = 60, 124
+EDGE = 14                # gap between the letters and the bottom edge (inside the coloured border)   # word letter height range in pixels
 
 STOP = {"top", "the", "of", "that", "will", "from", "your", "you", "a", "an", "to", "movies", "movie", "films", "film",
         "shows", "show", "series", "tv", "on", "in", "for", "and", "with", "ever", "all", "time", "these", "this", "are",
@@ -47,7 +49,7 @@ BANK = {
     "documentary": ["SHOCKING", "MIND BLOWING", "INSANE", "MUST WATCH", "UNBELIEVABLE"],
 }
 GENERIC = ["FREAKING GOOD", "INSANE", "MUST WATCH", "UNDERRATED", "MIND BLOWING", "SO GOOD"]
-LAYOUTS = ("stack", "band", "headline", "split", "stack")
+LAYOUTS = ("line", "band", "accent", "line", "accent")
 
 
 def enabled() -> bool:
@@ -107,8 +109,6 @@ def text_plans(title: str, phrases: list[str], count: int, genre: str) -> list[d
     plans, used = [], set()
     for layout in LAYOUTS:
         options = [p for p in pool if p not in used]
-        if layout == "headline":
-            options = [p for p in options if len(p.split()) == 1] or options
         words = options[0] if options else "MUST WATCH"
         used.add(words)
         plans.append({"number": number, "words": words, "tag": tag if layout == "band" else "", "layout": layout})
@@ -139,50 +139,25 @@ def render_block(plan: dict, unit: int) -> Image.Image:
     canvas = Image.new("RGBA", (WIDTH * 3, HEIGHT * 3), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
     number, layout = plan["number"], plan["layout"]
-    lines = _lines(plan["words"])
-    if layout == "stack":
-        # 5 | FREAKING / GOOD  -- number as tall as the stacked words
-        n_size = int(unit * (1.02 * len(lines) + 0.12) / 0.86) if len(lines) > 1 else int(unit * 1.5)
-        _text(draw, (pad, pad + n_size * 0.5), number, n_size, YELLOW)
-        x = pad + _width(number, n_size) + unit * 0.12
-        top = pad + n_size * 0.5 - (len(lines) - 1) * unit * 0.51
-        for i, line in enumerate(lines):
-            _text(draw, (x, top + i * unit * 1.02), line, unit, WHITE)
-    elif layout == "split":
-        # 7 on top, NON STOP / FIGHT centred below, last line yellow
-        n_size = int(unit * 1.6)
-        widths = [_width(line, unit) for line in lines] + [_width(number, n_size)]
-        cx = pad + max(widths) / 2
-        _text(draw, (cx, pad + n_size * 0.5), number, n_size, YELLOW, "mm")
-        y = pad + n_size * 1.02 + unit * 0.5
-        for i, line in enumerate(lines):
-            fill = YELLOW if len(lines) > 1 and i == len(lines) - 1 else WHITE
-            _text(draw, (cx, y + i * unit * 1.02), line, unit, fill, "mm")
-    elif layout == "headline":
-        # small white 5 above one huge yellow word
-        big = int(unit * 1.45)
-        n_size = int(unit * 1.05)
-        text = " ".join(lines)
-        cx = pad + max(_width(text, big), _width(number, n_size)) / 2
-        _text(draw, (cx, pad + n_size * 0.5), number, n_size, WHITE, "mm")
-        _text(draw, (cx, pad + n_size * 1.02 + big * 0.5), text, big, YELLOW, "mm")
-    else:  # band: 5 INSANE / red band PRISON ESCAPE
-        n_size = int(unit * 1.25)
-        text = " ".join(lines)
-        y = pad + n_size * 0.5
-        _text(draw, (pad, y), number, n_size, YELLOW)
-        x = pad + _width(number, n_size) + unit * 0.18
-        _text(draw, (x, y + n_size * 0.04), text, unit, WHITE)
-        row_width = x + _width(text, unit) - pad
-        tag = plan.get("tag") or ""
-        if tag:
-            t_size = int(unit * 0.62)
-            t_width = _width(tag, t_size) + unit * 0.5
-            band_w = max(row_width, t_width)
-            top = pad + n_size * 0.98
-            draw.rectangle((pad, top, pad + band_w, top + t_size * 1.25), fill=RED + (255,))
-            draw.text((pad + band_w / 2, top + t_size * 0.64), tag, font=brand_font("display", t_size),
-                      anchor="mm", fill=WHITE)
+    words = " ".join(_lines(plan["words"]))
+    # One line on a shared baseline: number (yellow, larger), words, optional red tag.
+    n_size = int(unit * 1.3)
+    base = pad + n_size  # baseline
+    _text(draw, (pad, base), number, n_size, YELLOW, "ls")
+    x = pad + _width(number, n_size) + unit * 0.22
+    parts = words.split()
+    for i, word in enumerate(parts):
+        last = i == len(parts) - 1
+        fill = YELLOW if layout == "accent" and last and len(parts) > 1 else WHITE
+        _text(draw, (x, base), word, unit, fill, "ls")
+        x += _width(word, unit) + unit * 0.2
+    tag = (plan.get("tag") or "") if layout == "band" else ""
+    if tag:
+        t_size = int(unit * 0.62)
+        t_width = _width(tag, t_size) + unit * 0.4
+        top = base - unit * 0.74
+        draw.rectangle((x, top, x + t_width, base + unit * 0.02), fill=RED + (255,))
+        draw.text((x + t_width / 2, (top + base) / 2), tag, font=brand_font("display", t_size), anchor="mm", fill=WHITE)
     box = canvas.getbbox()
     block = canvas.crop(box) if box else canvas.crop((0, 0, 1, 1))
     # soft drop shadow for depth
@@ -191,6 +166,7 @@ def render_block(plan: dict, unit: int) -> Image.Image:
     shadow.paste(Image.new("RGBA", block.size, (0, 0, 0, 255)), (14, 14), alpha)
     shadow = shadow.filter(ImageFilter.GaussianBlur(6))
     shadow.alpha_composite(block, (4, 4))
+    shadow.info["below"] = 20  # transparent shadow rows under the letters
     return shadow
 
 
@@ -221,27 +197,18 @@ def face_zones(image: Image.Image) -> list[tuple[int, int, int, int]]:
     zones = []
     for x, y, w, h in boxes:
         x, y, w, h = (v / scale for v in (x, y, w, h))
-        zones.append((int(x - 0.4 * w), int(y - 0.5 * h), int(x + 1.4 * w), int(y + 1.8 * h)))
+        zones.append((int(x - 0.35 * w), int(y - 0.5 * h), int(x + 1.35 * w), int(y + 1.3 * h)))
     return zones
 
 
-def _anchors(width: int, height: int) -> list[tuple[str, int, int]]:
+def _anchors(width: int, height: int, below: int = 20) -> list[tuple[str, int, int]]:
+    """Bottom-edge spots: the letters sit EDGE pixels above the bottom of the picture."""
     W, H, m = WIDTH, HEIGHT, MARGIN
-    mid_y, mid_x = (H - height) // 2, (W - width) // 2
-    return [("left", m, mid_y), ("right", W - m - width, mid_y), ("bottom", mid_x, H - m - height),
-            ("bottom-left", m, H - m - height), ("bottom-right", W - m - width, H - m - height),
-            ("top-left", m, m), ("top-right", W - m - width, m), ("top", mid_x, m),
-            ("left-low", m, int(H * 0.58 - height / 2)), ("right-low", W - m - width, int(H * 0.58 - height / 2)),
-            ("center", mid_x, mid_y)]
+    y = H - EDGE - (height - below)
+    return [("bottom", (W - width) // 2, y), ("bottom-left", m, y), ("bottom-right", W - m - width, y)]
 
 
-PREFERENCE = {"stack": ("left", "right", "left-low", "right-low", "bottom-left", "bottom-right", "top-left", "top-right"),
-              "band": ("bottom-left", "bottom-right", "left-low", "right-low", "left", "right", "bottom", "top-left"),
-              "headline": ("bottom", "bottom-left", "bottom-right", "top", "left", "right", "center"),
-              "split": ("center", "bottom", "left", "right", "top", "bottom-left", "bottom-right")}
-
-
-MAX_SHARE = {"stack": 0.56, "band": 0.62, "headline": 0.62, "split": 0.5}
+MAX_SHARE = 0.92  # the line may run almost edge to edge
 
 
 def _overlaps(box, zones) -> bool:
@@ -251,16 +218,11 @@ def _overlaps(box, zones) -> bool:
 
 def place(plan: dict, zones: list) -> tuple[Image.Image, int, int, str, int] | None:
     """The biggest text block that fits without touching a face, as (block, x, y, anchor, unit)."""
-    order = PREFERENCE.get(plan["layout"], PREFERENCE["stack"])
     for unit in [*range(MAX_UNIT, MIN_UNIT, -8), MIN_UNIT]:
         block = render_block(plan, unit)
-        # Like the reference thumbnails: bold but never more than about half the frame.
-        if block.width > WIDTH * MAX_SHARE[plan["layout"]] or block.height > HEIGHT * 0.72:
+        if block.width > WIDTH * MAX_SHARE:
             continue
-        spots = {name: (x, y) for name, x, y in _anchors(block.width, block.height)}
-        names = [*order, *(n for n in spots if n not in order)]
-        for name in names:
-            x, y = spots[name]
+        for name, x, y in _anchors(block.width, block.height, block.info.get("below", 20)):
             if not _overlaps((x, y, x + block.width, y + block.height), zones):
                 return block, x, y, name, unit
     return None
