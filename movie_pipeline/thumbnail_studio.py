@@ -6,6 +6,7 @@ Photo discovery is independently sourced; exact-title publicity stills are an
 explicit fallback. No model score claims to predict click-through performance.
 Half of the ten designs (1, 3, 5, 7, 9) get a big number and one to three punchy words, placed where
 they cover no face (see thumbnail_text); THUMBNAIL_TEXT=off keeps every design text-free.
+The most clickable finished design is chosen for upload (thumbnail_pick -> thumbnail-choice.json).
 """
 from __future__ import annotations
 
@@ -1020,6 +1021,7 @@ def build(films: list[dict], trailers: list[Path], shot_sets: list[list[dict]], 
     picker = _Picker(candidates)
     report = []
     rendered_images = []
+    design_choices = []  # the frames used in each design, for picking the upload thumbnail
     grade = profile["grade"]
 
     from . import thumbnail_text
@@ -1063,6 +1065,7 @@ def build(films: list[dict], trailers: list[Path], shot_sets: list[list[dict]], 
         ImageDraw.Draw(image).rectangle((2,2,image.width-3,image.height-3), outline=accent, width=5)
         save(image, output / f"thumbnail-{number:02}.jpg")
         rendered_images.append(image.copy())
+        design_choices.append(list(chosen))
         # Explicitly expose duplicate designs instead of calling ten files ten strong choices.
         duplicate_of = [index+1 for index, prior in enumerate(rendered_images[:-1]) if _same_picture(image, prior)]
         report.append({"file": f"thumbnail-{number:02}.jpg", "style": style, "near_duplicate_of": duplicate_of,
@@ -1142,6 +1145,15 @@ def build(films: list[dict], trailers: list[Path], shot_sets: list[list[dict]], 
                       font=brand_font("body-medium", 30), anchor="mm", fill="#f1c968")
             save_design(number, canvas, "typographic-fallback", [],
                         fallback_reason="No verified photo available; no video frames used")
+    # The upload thumbnail is the most clickable finished design, not always number one.
+    from . import thumbnail_pick
+    try:
+        choice = thumbnail_pick.choose(rendered_images, report, design_choices, profile)
+    except (OSError, ValueError, RuntimeError, cv2.error) as exc:
+        print(f"Upload thumbnail ranking failed ({type(exc).__name__}); thumbnail-01 will be used.", flush=True)
+        choice = {"file": "thumbnail-01.jpg", "vision_rated": 0, "ranking": [], "fallback": type(exc).__name__}
+    save_json(output / "thumbnail-choice.json", choice)
+    print(f"Upload thumbnail: {choice['file']} (vision rated {choice['vision_rated']} finished designs).", flush=True)
     discovery = {}
     try:
         import json
