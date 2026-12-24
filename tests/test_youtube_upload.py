@@ -205,3 +205,20 @@ def test_the_studio_choice_is_uploaded_as_thumbnail(kit):
     (folder / "thumbnail-choice.json").write_text(json.dumps({"file": "thumbnail-07.jpg"}))
     receipt = yt.upload(yt.load_kit(folder), service, CHANNEL, "9", now=NOON, hours=(15,))
     assert receipt["thumbnail_file"] == "thumbnail-07.jpg" and "thumbnail-07.jpg set" in yt.summary(receipt)
+
+
+def test_an_exact_publish_time_is_used(kit, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_PUBLISH_AT", "2026-12-25T04:00:00Z")
+    service = FakeYouTube()
+    yt.upload(kit, service, CHANNEL, "11", now=datetime(2026, 12, 24, 16, 0, tzinfo=timezone.utc), hours=(15,))
+    assert service.inserted["status"]["publishAt"] == "2026-12-25T04:00:00Z"
+
+
+def test_a_publish_time_already_past_goes_out_as_soon_as_possible(kit, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_PUBLISH_AT", "2026-12-25T04:00:00Z")
+    service = FakeYouTube()
+    yt.upload(kit, service, CHANNEL, "12", now=datetime(2026, 12, 25, 5, 30, 20, tzinfo=timezone.utc), hours=(15,))
+    assert service.inserted["status"]["publishAt"] == "2026-12-25T05:46:00Z"
+    monkeypatch.setenv("YOUTUBE_PUBLISH_AT", "tomorrow")
+    with pytest.raises(yt.UploadError):
+        yt.requested_slot(NOON)
