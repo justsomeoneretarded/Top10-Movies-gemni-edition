@@ -3,11 +3,12 @@
   "tts_model": "original",
   "duration_minutes": "Auto",
   "try_4k": true,
-  "title": "Top 10 Non Stop Action Shows That Will Keep You Hooked",
-  "description": "Make a high-energy MOVIE RANKS countdown of series packed with relentless action: fights, chases, shootouts and missions that never let up. Open on the most explosive, understandable action moments from at least two different shows with compatible energy, then move promptly into the countdown. For each show give a clear, spoiler-free setup (who we follow, what they are fighting for, who is coming for them), the action sequence or style that makes it unmissable, and who will love it. Ground every recommendation in specific situations from the show; do not invent ratings, awards or viewing numbers. Do not frame the list around any year or time period, and do not say when shows premiered. Keep the pace fast with short native trailer dialogue and impacts between narration sections, and keep each show's footage attached to its own review. At each rank, speak the rank and show name in sync with the animated banner, then let a strong action scene establish the show. Keep a brief like/subscribe moment between reviews. End by asking viewers which action show hits hardest. Thumbnails: action, fierce faces, weapons or explosions, strong contrast.",
-  "movies": "The Terminal List: Dark Wolf (2025); Daredevil: Born Again (2025); Spartacus: House of Ashur (2025); Man on Fire (2026); The Last Frontier (2025); Butterfly (2025); Nemesis (2026); Devil May Cry (2025); The Copenhagen Test (2025); Marshals (2026)",
-  "content_type": "Shows",
-  "request_id": "non-stop-action-shows-20261218",
   "input_set": 1,
-  "batch_id": "shows-20261218"
+  "batch_id": "christmas-20261224",
+  "title": "Top 10 Family Christmas Movies Everyone Will Love",
+  "description": "Make a warm, joyful MOVIE RANKS Christmas countdown of family movies the whole household can enjoy together this holiday. Open on the most magical, funny, understandable moments from at least two different films with compatible festive energy, then move promptly into the countdown. For each film give a clear, spoiler-free story setup (who we follow, what they want, what stands in their way), the moment or feeling that makes it a family Christmas favourite, and who in the family will love it most (little kids, teens, parents, grandparents). Ground every recommendation in specific situations from the film; do not invent ratings, awards or box-office numbers. Keep the tone cosy and fun, never cynical, and let short native trailer dialogue and music breathe between narration sections. At each rank, speak the rank and title in sync with the animated banner, then let a strong festive scene establish the film. Keep a brief like/subscribe moment between reviews. End by wishing viewers a Merry Christmas and asking which movie their family watches every year. Thumbnails: bright, festive, joyful faces, snow, lights and red-gold colours, strong contrast.",
+  "content_type": "Movies",
+  "movies": "Home Alone 2: Lost in New York (1992); The Muppet Christmas Carol (1992); The Christmas Chronicles (2018); The Grinch (2018); Jingle All the Way (1996); Miracle on 34th Street (1994); Rise of the Guardians (2012); A Christmas Carol (2009); Spirited (2022); Noelle (2019)",
+  "request_id": "christmas-family-gemini-20261224",
+  "publish_at": "2026-12-25T04:00:00Z"
 }
