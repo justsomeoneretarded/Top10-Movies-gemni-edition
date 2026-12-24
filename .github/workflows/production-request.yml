@@ -18,6 +18,7 @@ jobs:
       tts_model: ${{ steps.read.outputs.tts_model }}
       duration_minutes: ${{ steps.read.outputs.duration_minutes }}
       try_4k: ${{ steps.read.outputs.try_4k }}
+      publish_at: ${{ steps.read.outputs.publish_at }}
     steps:
       - uses: actions/checkout@v4
       - id: read
@@ -44,9 +45,14 @@ jobs:
               raise SystemExit("Invalid duration selection")
           if not 2<=len(request["movies"].split(";"))<=15:
               raise SystemExit("Request needs 2–15 movie/show entries")
+          import re
+          publish_at=request.get("publish_at","")  # optional exact YouTube publish time, UTC
+          if publish_at and not (isinstance(publish_at,str) and re.fullmatch(r"20\d\d-\d\d-\d\dT\d\d:\d\d:00Z",publish_at)):
+              raise SystemExit("publish_at must look like 2026-12-25T04:00:00Z (UTC)")
           with open(os.environ["GITHUB_OUTPUT"],"a") as output:
               for key in required:
                   output.write(key+"="+json.dumps(request[key],ensure_ascii=False)+"\n")
+              output.write("publish_at="+json.dumps(publish_at)+"\n")
           print("Validated request:",request["title"])
           PY
   produce:
@@ -62,3 +68,4 @@ jobs:
       tts_model: ${{ fromJSON(needs.request.outputs.tts_model) }}
       duration_minutes: ${{ fromJSON(needs.request.outputs.duration_minutes) }}
       try_4k: ${{ fromJSON(needs.request.outputs.try_4k) }}
+      publish_at: ${{ fromJSON(needs.request.outputs.publish_at) }}

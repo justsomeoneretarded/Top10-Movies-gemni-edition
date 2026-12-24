@@ -78,6 +78,22 @@ def marker_for(run_id):
     return f"movieranks-run-{run_id}"
 
 
+def requested_slot(now):
+    """YOUTUBE_PUBLISH_AT (UTC) when set; a time already past or under 15 minutes away becomes now + 15 minutes."""
+    raw = os.environ.get("YOUTUBE_PUBLISH_AT", "").strip()
+    if not raw:
+        return None
+    try:
+        when = datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        raise UploadError("YOUTUBE_PUBLISH_AT must look like 2026-12-25T04:00:00Z") from None
+    earliest = (now + MIN_LEAD + timedelta(minutes=1)).replace(second=0, microsecond=0)
+    if when < earliest:
+        print(f"::warning::The requested publish time {raw} has passed; publishing at the earliest moment instead.", flush=True)
+        return earliest
+    return when
+
+
 def next_slot(taken, now, hours):
     """The first daily slot at least 15 minutes away that no scheduled video already uses."""
     earliest = now + MIN_LEAD
@@ -218,7 +234,7 @@ def upload(kit, service, channel, run_id, now=None, hours=None, playlist_name=""
         if when:
             taken.add(datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone(timezone.utc)
                       .replace(minute=0, second=0, microsecond=0))
-    slot = next_slot(taken, now, hours or publish_hours())
+    slot = requested_slot(now) or next_slot(taken, now, hours or publish_hours())
     from googleapiclient.http import MediaFileUpload
 
     body = {

@@ -143,6 +143,10 @@ on:
       upload_youtube:
         type: boolean
         default: true
+      publish_at:
+        description: "Exact YouTube publish time in UTC (e.g. 2026-12-25T04:00:00Z); empty = next free daily slot"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -1713,6 +1717,7 @@ jobs:
           YOUTUBE_CHANNEL_ID: ${{ vars.YOUTUBE_CHANNEL_ID }}
           YOUTUBE_PUBLISH_HOURS_UTC: ${{ vars.YOUTUBE_PUBLISH_HOURS_UTC }}
           YOUTUBE_PLAYLIST: ${{ vars.YOUTUBE_PLAYLIST }}
+          YOUTUBE_PUBLISH_AT: ${{ inputs.publish_at }}
         run: python -m scripts.youtube_upload upload
       - name: Keep the upload receipt (no credentials)
         if: always()
