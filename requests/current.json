@@ -5,10 +5,10 @@
   "try_4k": true,
   "input_set": 1,
   "batch_id": "christmas-20261224",
-  "title": "Top 10 Family Christmas Movies Everyone Will Love",
-  "description": "Make a warm, joyful MOVIE RANKS Christmas countdown of family movies the whole household can enjoy together this holiday. Open on the most magical, funny, understandable moments from at least two different films with compatible festive energy, then move promptly into the countdown. For each film give a clear, spoiler-free story setup (who we follow, what they want, what stands in their way), the moment or feeling that makes it a family Christmas favourite, and who in the family will love it most (little kids, teens, parents, grandparents). Ground every recommendation in specific situations from the film; do not invent ratings, awards or box-office numbers. Keep the tone cosy and fun, never cynical, and let short native trailer dialogue and music breathe between narration sections. At each rank, speak the rank and title in sync with the animated banner, then let a strong festive scene establish the film. Keep a brief like/subscribe moment between reviews. End by wishing viewers a Merry Christmas and asking which movie their family watches every year. Thumbnails: bright, festive, joyful faces, snow, lights and red-gold colours, strong contrast.",
-  "content_type": "Movies",
-  "movies": "Home Alone 2: Lost in New York (1992); The Muppet Christmas Carol (1992); The Christmas Chronicles (2018); The Grinch (2018); Jingle All the Way (1996); Miracle on 34th Street (1994); Rise of the Guardians (2012); A Christmas Carol (2009); Spirited (2022); Noelle (2019)",
-  "request_id": "christmas-family-gemini-20261224",
-  "publish_at": "2026-12-25T04:00:00Z"
+  "title": "Top 10 Shows Worth Bingeing Over the Holidays",
+  "description": "Make a cosy MOVIE RANKS holiday binge guide: the series that are perfect to binge over the Christmas break, from gripping drama to feel-good comedy. Open on the most gripping, understandable moments from at least two different shows with compatible energy, then move promptly into the countdown. For each show give a quick spoiler-free setup (the people, the situation, what makes it hard), why it is perfect for a holiday binge (how it hooks you, the mood it gives), and who it is for. Use only supported details; do not invent viewing numbers, ratings or awards. Do not frame the list around any year or say when shows premiered. Keep it fast and fun with short native trailer dialogue between narration sections, and keep each show's footage attached to its own review. At each rank, speak the rank and show name in sync with the animated banner, then let a strong scene establish the show. Keep a brief like/subscribe moment between reviews. End by asking viewers what they are bingeing this holiday. Thumbnails: dramatic, recognisable faces, cosy festive accents, strong contrast.",
+  "content_type": "Shows",
+  "movies": "Severance (2022); Shōgun (2024); The Bear (2022); Abbott Elementary (2021); Reacher (2022); Arcane (2021); The Last of Us (2023); Blue Eye Samurai (2023); Ghosts (2021); Avatar: The Last Airbender (2024)",
+  "request_id": "christmas-binge-gemini-20261224",
+  "publish_at": "2026-12-26T16:00:00Z"
 }
